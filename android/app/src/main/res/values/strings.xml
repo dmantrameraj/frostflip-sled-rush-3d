@@ -1,0 +1,7 @@
+<?xml version='1.0' encoding='utf-8'?>
+<resources>
+    <string name="app_name">FrostFlip: Sled Rush</string>
+    <string name="title_activity_main">FrostFlip: Sled Rush</string>
+    <string name="package_name">com.frostflip.sledrush</string>
+    <string name="custom_url_scheme">com.frostflip.sledrush</string>
+</resources>

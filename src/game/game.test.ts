@@ -1,0 +1,161 @@
+import { describe, expect, it } from 'vitest';
+import { LEVELS, TRACK_HALF_WIDTH, WEATHER_PROFILES, getUpgradeCost } from './config';
+import { sampleGhostPosition } from './ghost';
+import { monetization } from './monetization';
+import { buildReminderPayloads } from './notifications';
+import {
+  applyRunToSave,
+  buyOrEquipSled,
+  claimDailyGift,
+  claimQuest,
+  createDefaultSave,
+  purchaseUpgrade,
+} from './storage';
+import { generateTrackChunk, getEndlessBiomeForChunk } from './trackGenerator';
+import type { GhostSample, RunTelemetry } from '../types/game';
+
+describe('trackGenerator & levels', () => {
+  it('places starter coins, ramps, rings, and rails cleanly within track bounds', () => {
+    const chunk = generateTrackChunk({
+      startZ: 0,
+      endZ: 800,
+      startId: 1,
+      biome: 'alpine',
+      density: 0.95,
+      seed: 12345,
+    });
+
+    expect(chunk.items.length).toBeGreaterThan(40);
+    for (const item of chunk.items) {
+      expect(item.z).toBeGreaterThanOrEqual(0);
+      expect(item.z).toBeLessThanOrEqual(800);
+      expect(Math.abs(item.x)).toBeLessThanOrEqual(TRACK_HALF_WIDTH);
+    }
+    expect(chunk.items.some((i) => i.kind === 'ramp')).toBe(true);
+    expect(chunk.items.some((i) => i.kind === 'coin')).toBe(true);
+    expect(chunk.items.some((i) => i.kind === 'ring' || i.kind === 'rail')).toBe(true);
+  });
+
+  it('has 8 progressively longer stages across biomes with unique weather profiles', () => {
+    expect(LEVELS.length).toBe(8);
+    const weathers = new Set(LEVELS.map((l) => l.weather));
+    expect(weathers.size).toBe(8);
+    for (const lvl of LEVELS) {
+      expect(WEATHER_PROFILES[lvl.weather]).toBeDefined();
+    }
+    for (let i = 1; i < LEVELS.length; i++) {
+      expect(LEVELS[i].lengthMeters).toBeGreaterThan(LEVELS[i - 1].lengthMeters);
+    }
+  });
+
+  it('rotates biomes in endless mode', () => {
+    expect(getEndlessBiomeForChunk(0)).toBe('alpine');
+    expect(getEndlessBiomeForChunk(1)).toBe('city');
+    expect(getEndlessBiomeForChunk(2)).toBe('halfpipe');
+    expect(getEndlessBiomeForChunk(3)).toBe('canyon');
+    expect(getEndlessBiomeForChunk(4)).toBe('alpine');
+  });
+});
+
+describe('ghost interpolation', () => {
+  it('interpolates ghost position smoothly between recorded samples', () => {
+    const samples: GhostSample[] = [
+      { t: 0, x: 0, y: 0, z: 0 },
+      { t: 1, x: 2, y: -1, z: 30 },
+      { t: 2, x: -2, y: -2, z: 60 },
+    ];
+    const mid = sampleGhostPosition(samples, 0.5);
+    expect(mid).not.toBeNull();
+    expect(mid?.x).toBeCloseTo(1, 3);
+    expect(mid?.z).toBeCloseTo(15, 3);
+    expect(sampleGhostPosition(samples, 2.5)).toBeNull();
+  });
+});
+
+describe('progression & economy', () => {
+  it('upgrades stats and deducts coins properly', () => {
+    const save = createDefaultSave('2026-12-07');
+    save.coins = 500;
+    const cost = getUpgradeCost('slingshot', 1);
+    expect(purchaseUpgrade(save, 'slingshot')).toBe(true);
+    expect(save.upgrades.slingshot).toBe(2);
+    expect(save.coins).toBe(500 - cost);
+  });
+
+  it('unlocks next level, awards stars, and updates daily quests on level completion', () => {
+    const save = createDefaultSave('2026-12-07');
+    const run: RunTelemetry = {
+      mode: 'level',
+      levelId: 1,
+      biome: 'alpine',
+      distanceMeters: 650,
+      targetMeters: 650,
+      progressPct: 100,
+      speedKmh: 96,
+      coinsCollected: 45,
+      score: 1600,
+      flipsLanded: 4,
+      airTimeTotal: 5.2,
+      currentAirTime: 0,
+      nearMisses: 3,
+      snowmenSmashed: 2,
+      comboMultiplier: 3,
+      boostCharge: 80,
+      isBoosting: false,
+      slingshotPower: 92,
+      isSweetSpotLaunch: true,
+      reviveUsed: false,
+      avalancheGapMeters: 0,
+    };
+
+    const res = applyRunToSave(save, run, true);
+    expect(res.starsEarned).toBe(3);
+    expect(save.unlockedLevels).toBe(2);
+    expect(save.levelStars[1]).toBe(3);
+    expect(res.unlockedCharacter).toBeNull();
+
+    // Completing Stage 2 automatically unlocks Kitsune Frost Fox
+    const resLv2 = applyRunToSave(save, { ...run, levelId: 2, distanceMeters: 850 }, true);
+    expect(resLv2.unlockedCharacter).toBe('Kitsune Frost Fox');
+    expect(save.ownedSkins).toContain('fox');
+
+    const questReward = claimQuest(save, 'q_flips');
+    expect(questReward).not.toBeNull();
+  });
+
+  it('allows buying/equipping sleds and claiming daily gift once per day', () => {
+    const save = createDefaultSave('2026-12-07');
+    save.coins = 600;
+    expect(buyOrEquipSled(save, 'wing_rocket')).toBe('bought');
+    expect(save.equippedSled).toBe('wing_rocket');
+
+    const gift1 = claimDailyGift(save, '2026-12-07');
+    expect(gift1).not.toBeNull();
+    const giftRepeat = claimDailyGift(save, '2026-12-07');
+    expect(giftRepeat).toBeNull();
+  });
+
+  it('respects fair interstitial frequency and permanent Remove Ads', () => {
+    const save = createDefaultSave('2026-12-07');
+    save.totalRuns = 1;
+    expect(monetization.shouldShowInterstitial(save)).toBe(false);
+    save.totalRuns = 3;
+    expect(monetization.shouldShowInterstitial(save)).toBe(true);
+
+    monetization.grantRemoveAds(save);
+    expect(save.noAds).toBe(true);
+    expect(monetization.shouldShowInterstitial(save)).toBe(false);
+  });
+
+  it('builds 24h and 48h local reminder payloads tailored to sled progress', () => {
+    const save = createDefaultSave('2026-12-07');
+    const now = 1_700_000_000_000;
+    const payloads = buildReminderPayloads(save, now);
+    expect(payloads).toHaveLength(2);
+    expect(payloads[0].id).toBe(101);
+    expect(payloads[0].triggerAt.getTime()).toBe(now + 24 * 60 * 60 * 1000);
+    expect(payloads[1].id).toBe(102);
+    expect(payloads[1].triggerAt.getTime()).toBe(now + 48 * 60 * 60 * 1000);
+    expect(payloads[1].body).toContain('Twin-Rocket Wing');
+  });
+});

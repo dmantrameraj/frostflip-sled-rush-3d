@@ -1,0 +1,1589 @@
+import * as THREE from 'three';
+import {
+  BIOME_VISUALS,
+  LEVELS,
+  SKINS,
+  SLEDS,
+  TRACK_HALF_WIDTH,
+  WEATHER_PROFILES,
+} from './config';
+import { sound } from './audio';
+import { analytics } from './analytics';
+import {
+  loadGhostRun,
+  sampleGhostPosition,
+  saveGhostRunIfBest,
+} from './ghost';
+import { triggerHaptic } from './haptics';
+import {
+  buildFinishArch,
+  buildGhostMesh,
+  buildObstacleMesh,
+  buildRiderRig,
+  type RiderRig,
+} from './meshes';
+import { generateTrackChunk, getEndlessBiomeForChunk } from './trackGenerator';
+import type {
+  BiomeId,
+  BiomeSegment,
+  CalloutEvent,
+  GameMode,
+  GamePhase,
+  GhostSample,
+  RunTelemetry,
+  SaveData,
+  SkinId,
+  SledId,
+  TrackItem,
+  WeatherId,
+} from '../types/game';
+
+const SLOPE_GRADE = 0.22;
+const SLOPE_ANGLE = Math.atan(SLOPE_GRADE);
+const SLOPE_COS = Math.cos(SLOPE_ANGLE);
+
+interface ActiveMeshEntry {
+  item: TrackItem;
+  mesh: THREE.Group;
+}
+
+interface Particle {
+  mesh: THREE.Mesh;
+  vx: number;
+  vy: number;
+  vz: number;
+  life: number;
+  maxLife: number;
+}
+
+export interface EngineCallbacks {
+  onPhaseChange: (phase: GamePhase) => void;
+  onTelemetry: (t: RunTelemetry) => void;
+  onCallout: (c: CalloutEvent) => void;
+  onFinishRun: (finishedLevel: boolean) => void;
+}
+
+export class SledRushEngine {
+  private container: HTMLElement;
+  private canvas: HTMLCanvasElement;
+  private speedLinesEl: HTMLElement;
+  private callbacks: EngineCallbacks;
+
+  private renderer: THREE.WebGLRenderer;
+  private scene: THREE.Scene;
+  private camera: THREE.PerspectiveCamera;
+  private sunLight: THREE.DirectionalLight;
+
+  private trackFloorGroup = new THREE.Group();
+  private obstaclesGroup = new THREE.Group();
+  private slingshotGroup = new THREE.Group();
+  private particleGroup = new THREE.Group();
+  private finishArch: THREE.Group | null = null;
+  private avalancheMesh: THREE.Group | null = null;
+  private landingRing!: THREE.Mesh;
+  private shockwaveRing!: THREE.Mesh;
+  private shockwaveLife = 0;
+  private ghostMesh!: THREE.Group;
+  private snowPoints!: THREE.Points;
+  private snowPositions!: Float32Array;
+  private garageShowcase = false;
+  private currentWeather: WeatherId = 'crisp_snow';
+  private lightningCooldown = 3.8;
+  private lightningFlash = 0;
+
+  private ropeLeft!: THREE.Mesh;
+  private ropeRight!: THREE.Mesh;
+  private rider!: RiderRig;
+  private particles: Particle[] = [];
+
+  private ghostPlaybackSamples: GhostSample[] | null = null;
+  private ghostRecordSamples: GhostSample[] = [];
+  private runTimeSeconds = 0;
+  private lastGhostSampleTime = -1;
+  private grindTickTimer = 0;
+
+  private activeEntries: ActiveMeshEntry[] = [];
+  private segments: BiomeSegment[] = [];
+  private nextGenZ = 0;
+  private nextItemId = 1;
+  private endlessChunkIndex = 0;
+
+  private phase: GamePhase = 'menu';
+  private save!: SaveData;
+  private telemetry!: RunTelemetry;
+
+  // Physics state
+  private riderX = 0;
+  private riderTargetX = 0;
+  private riderY = 0;
+  private riderZ = 0;
+  private velX = 0;
+  private velY = 0;
+  private speedZ = 0;
+  private flipAngle = 0;
+  private flipsInCurrentJump = 0;
+  private wasAirborne = false;
+  private boostTimer = 0;
+  private invincibleTimer = 0;
+  private comboTimer = 0;
+  private cameraShake = 0;
+  private avalancheZ = -28;
+  private elapsedTime = 0;
+
+  // Slingshot state
+  private slingshotHolding = false;
+  private slingshotDir = 1;
+  private slingshotDragStartY: number | null = null;
+
+  // Input state
+  private pointerDown = false;
+  private lastPointerX = 0;
+  private keysDown = new Set<string>();
+
+  private rafId = 0;
+  private lastFrameMs = 0;
+  private disposed = false;
+
+  constructor(
+    canvas: HTMLCanvasElement,
+    container: HTMLElement,
+    speedLinesEl: HTMLElement,
+    save: SaveData,
+    callbacks: EngineCallbacks,
+  ) {
+    this.canvas = canvas;
+    this.container = container;
+    this.speedLinesEl = speedLinesEl;
+    this.save = save;
+    this.callbacks = callbacks;
+
+    this.renderer = new THREE.WebGLRenderer({
+      canvas: this.canvas,
+      antialias: true,
+      powerPreference: 'high-performance',
+    });
+    this.renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 1.75));
+    this.renderer.shadowMap.enabled = true;
+    this.renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+
+    this.scene = new THREE.Scene();
+    this.scene.background = new THREE.Color(0xcbeafe);
+    this.scene.fog = new THREE.Fog(0xcbeafe, 45, 145);
+
+    this.camera = new THREE.PerspectiveCamera(62, 9 / 16, 0.3, 220);
+    this.camera.position.set(0, 5.2, -10.5);
+
+    const hemi = new THREE.HemisphereLight(0xffffff, 0x93c5fd, 0.95);
+    this.scene.add(hemi);
+
+    this.sunLight = new THREE.DirectionalLight(0xfffbeb, 1.25);
+    this.sunLight.position.set(18, 32, -12);
+    this.sunLight.castShadow = true;
+    this.sunLight.shadow.mapSize.set(1024, 1024);
+    this.sunLight.shadow.camera.near = 2;
+    this.sunLight.shadow.camera.far = 110;
+    const d = 26;
+    this.sunLight.shadow.camera.left = -d;
+    this.sunLight.shadow.camera.right = d;
+    this.sunLight.shadow.camera.top = d;
+    this.sunLight.shadow.camera.bottom = -d;
+    this.scene.add(this.sunLight);
+    this.scene.add(this.sunLight.target);
+
+    this.scene.add(
+      this.trackFloorGroup,
+      this.obstaclesGroup,
+      this.slingshotGroup,
+      this.particleGroup,
+    );
+
+    this.buildSlingshotPosts();
+    this.buildAvalancheMesh();
+    this.buildLandingAndGhost();
+    this.buildSnowfall();
+    this.rebuildRider();
+    this.initParticlePool();
+    this.resetTelemetry('level', 1);
+    this.applyBiomeVisuals('alpine');
+
+    this.handleResize();
+    this.bindInputs();
+    this.lastFrameMs = performance.now();
+    this.loop(this.lastFrameMs);
+  }
+
+  public updateSave(save: SaveData): void {
+    const sledChanged = this.save?.equippedSled !== save.equippedSled;
+    const skinChanged = this.save?.equippedSkin !== save.equippedSkin;
+    this.save = save;
+    if (sledChanged || skinChanged) {
+      this.rebuildRider();
+    }
+  }
+
+  public getPhase(): GamePhase {
+    return this.phase;
+  }
+
+  public getTelemetry(): RunTelemetry {
+    return { ...this.telemetry };
+  }
+
+  private previewSledId: SledId | null = null;
+  private previewSkinId: SkinId | null = null;
+
+  private rebuildRider(): void {
+    if (this.rider) {
+      this.scene.remove(this.rider.root);
+    }
+    const activeSledId = this.previewSledId ?? this.save.equippedSled;
+    const activeSkinId = this.previewSkinId ?? this.save.equippedSkin;
+    const sled = SLEDS.find((s) => s.id === activeSledId) ?? SLEDS[0];
+    const skin = SKINS.find((s) => s.id === activeSkinId) ?? SKINS[0];
+    this.rider = buildRiderRig(sled, skin);
+    this.rider.root.position.set(this.riderX, this.riderY, this.riderZ);
+    this.scene.add(this.rider.root);
+  }
+
+  public previewSled(sledId: SledId | null): void {
+    if (this.previewSledId === sledId) return;
+    this.previewSledId = sledId;
+    this.rebuildRider();
+  }
+
+  public previewSkin(skinId: SkinId | null): void {
+    if (this.previewSkinId === skinId) return;
+    this.previewSkinId = skinId;
+    this.rebuildRider();
+  }
+
+  private buildSlingshotPosts(): void {
+    const postMat = new THREE.MeshStandardMaterial({
+      color: 0x78350f,
+      roughness: 0.8,
+      flatShading: true,
+    });
+    const postBaseY = -1.5 * SLOPE_GRADE;
+    for (const side of [-1, 1]) {
+      const post = new THREE.Mesh(
+        new THREE.CylinderGeometry(0.28, 0.34, 3.2, 8),
+        postMat,
+      );
+      post.position.set(side * 3.1, postBaseY + 1.5, 1.5);
+      post.castShadow = true;
+      this.slingshotGroup.add(post);
+
+      const cap = new THREE.Mesh(
+        new THREE.SphereGeometry(0.34, 8, 8),
+        new THREE.MeshStandardMaterial({ color: 0xfacc15, flatShading: true }),
+      );
+      cap.position.set(side * 3.1, postBaseY + 3.1, 1.5);
+      this.slingshotGroup.add(cap);
+    }
+
+    const ropeMat = new THREE.MeshBasicMaterial({ color: 0x22d3ee });
+    const ropeGeo = new THREE.CylinderGeometry(0.08, 0.08, 1, 6);
+    ropeGeo.rotateX(Math.PI / 2);
+
+    this.ropeLeft = new THREE.Mesh(ropeGeo, ropeMat);
+    this.ropeRight = new THREE.Mesh(ropeGeo, ropeMat);
+    this.slingshotGroup.add(this.ropeLeft, this.ropeRight);
+  }
+
+  private buildLandingAndGhost(): void {
+    const ringGeo = new THREE.RingGeometry(0.55, 0.9, 18);
+    ringGeo.rotateX(-Math.PI / 2 + SLOPE_ANGLE);
+    const ringMat = new THREE.MeshBasicMaterial({
+      color: 0x0f172a,
+      transparent: true,
+      opacity: 0.25,
+      side: THREE.DoubleSide,
+    });
+    this.landingRing = new THREE.Mesh(ringGeo, ringMat);
+    this.landingRing.visible = false;
+    this.scene.add(this.landingRing);
+
+    this.ghostMesh = buildGhostMesh();
+    this.ghostMesh.visible = false;
+    this.scene.add(this.ghostMesh);
+
+    const pulseGeo = new THREE.RingGeometry(0.9, 1.35, 24);
+    pulseGeo.rotateX(-Math.PI / 2 + SLOPE_ANGLE);
+    const pulseMat = new THREE.MeshBasicMaterial({
+      color: 0x22d3ee,
+      transparent: true,
+      opacity: 0,
+      side: THREE.DoubleSide,
+    });
+    this.shockwaveRing = new THREE.Mesh(pulseGeo, pulseMat);
+    this.shockwaveRing.visible = false;
+    this.scene.add(this.shockwaveRing);
+  }
+
+  private buildSnowfall(): void {
+    const count = 180;
+    this.snowPositions = new Float32Array(count * 3);
+    for (let i = 0; i < count; i++) {
+      this.snowPositions[i * 3] = (Math.random() - 0.5) * 32;
+      this.snowPositions[i * 3 + 1] = Math.random() * 18 - 4;
+      this.snowPositions[i * 3 + 2] = Math.random() * 48 - 10;
+    }
+    const geo = new THREE.BufferGeometry();
+    geo.setAttribute('position', new THREE.BufferAttribute(this.snowPositions, 3));
+    const mat = new THREE.PointsMaterial({
+      color: 0xffffff,
+      size: 0.22,
+      transparent: true,
+      opacity: 0.78,
+    });
+    this.snowPoints = new THREE.Points(geo, mat);
+    this.scene.add(this.snowPoints);
+  }
+
+  private triggerShockwave(colorHex: number): void {
+    this.shockwaveLife = 0.42;
+    this.shockwaveRing.visible = true;
+    this.shockwaveRing.position.set(this.riderX, this.riderY + 0.15, this.riderZ);
+    this.shockwaveRing.scale.setScalar(0.7);
+    const mat = this.shockwaveRing.material as THREE.MeshBasicMaterial;
+    mat.color.setHex(colorHex);
+    mat.opacity = 0.85;
+  }
+
+  public setGarageShowcase(active: boolean): void {
+    this.garageShowcase = active;
+    if (!active) {
+      if (this.previewSledId !== null || this.previewSkinId !== null) {
+        this.previewSledId = null;
+        this.previewSkinId = null;
+        this.rebuildRider();
+      }
+      if (this.phase === 'menu') {
+        this.rider.root.rotation.set(SLOPE_ANGLE, 0, 0);
+      }
+    }
+  }
+
+  private buildAvalancheMesh(): void {
+    const g = new THREE.Group();
+    const mat = new THREE.MeshStandardMaterial({
+      color: 0xf8fafc,
+      roughness: 0.9,
+      flatShading: true,
+    });
+    for (let i = -3; i <= 3; i++) {
+      const ball = new THREE.Mesh(
+        new THREE.DodecahedronGeometry(3.1 + (Math.abs(i) % 2) * 0.7, 1),
+        mat,
+      );
+      ball.position.set(i * 2.5, 2.2 + (Math.abs(i) % 2) * 0.6, (Math.abs(i) % 2) * -0.8);
+      g.add(ball);
+    }
+    g.visible = false;
+    this.avalancheMesh = g;
+    this.scene.add(g);
+  }
+
+  private initParticlePool(): void {
+    const geo = new THREE.BoxGeometry(0.26, 0.26, 0.26);
+    for (let i = 0; i < 65; i++) {
+      const mat = new THREE.MeshBasicMaterial({ color: 0xffffff });
+      const mesh = new THREE.Mesh(geo, mat);
+      mesh.visible = false;
+      this.particleGroup.add(mesh);
+      this.particles.push({
+        mesh,
+        vx: 0,
+        vy: 0,
+        vz: 0,
+        life: 0,
+        maxLife: 0.5,
+      });
+    }
+  }
+
+  private spawnParticles(
+    x: number,
+    y: number,
+    z: number,
+    count: number,
+    color: number,
+    spread = 3.5,
+  ): void {
+    let spawned = 0;
+    for (const p of this.particles) {
+      if (p.life > 0) continue;
+      p.mesh.visible = true;
+      p.mesh.position.set(x, y, z);
+      (p.mesh.material as THREE.MeshBasicMaterial).color.setHex(color);
+      p.vx = (Math.random() - 0.5) * spread;
+      p.vy = Math.random() * spread * 0.9 + 1.2;
+      p.vz = (Math.random() - 0.5) * spread - 1.5;
+      p.maxLife = 0.35 + Math.random() * 0.3;
+      p.life = p.maxLife;
+      spawned++;
+      if (spawned >= count) break;
+    }
+  }
+
+  private applyBiomeVisuals(biome: BiomeId, weather?: WeatherId): void {
+    const resolvedWeather: WeatherId =
+      weather ??
+      (biome === 'city'
+        ? 'thunderstorm'
+        : biome === 'halfpipe'
+          ? 'aurora_night'
+          : biome === 'canyon'
+            ? 'dust_squall'
+            : 'crisp_snow');
+    this.currentWeather = resolvedWeather;
+    const wp = WEATHER_PROFILES[resolvedWeather];
+    this.scene.background = new THREE.Color(wp.fogColor);
+    this.scene.fog = new THREE.Fog(wp.fogColor, wp.fogNear, wp.fogFar);
+    this.container.style.background = `linear-gradient(180deg, ${wp.skyTop} 0%, ${wp.skyBottom} 65%)`;
+    if (this.snowPoints) {
+      const mat = this.snowPoints.material as THREE.PointsMaterial;
+      mat.color.setHex(wp.particleColor);
+      mat.size = wp.particleSize;
+    }
+    this.lightningCooldown = 2.6 + Math.random() * 2.5;
+    this.lightningFlash = 0;
+  }
+
+  public previewStageEnvironment(biome: BiomeId, weather: WeatherId): void {
+    if (this.phase !== 'menu') return;
+    this.applyBiomeVisuals(biome, weather);
+  }
+
+  private clearWorld(): void {
+    for (const entry of this.activeEntries) {
+      this.obstaclesGroup.remove(entry.mesh);
+    }
+    this.activeEntries = [];
+    while (this.trackFloorGroup.children.length > 0) {
+      const child = this.trackFloorGroup.children[0];
+      this.trackFloorGroup.remove(child);
+    }
+    if (this.finishArch) {
+      this.scene.remove(this.finishArch);
+      this.finishArch = null;
+    }
+    this.segments = [];
+    this.nextGenZ = 0;
+    this.nextItemId = 1;
+    this.endlessChunkIndex = 0;
+  }
+
+  private addFloorSegmentVisual(startZ: number, endZ: number, biome: BiomeId): void {
+    const vis = BIOME_VISUALS[biome];
+    const length = (endZ - startZ) / SLOPE_COS + 0.8;
+    const centerZ = (startZ + endZ) * 0.5;
+    const centerY = -centerZ * SLOPE_GRADE;
+
+    const group = new THREE.Group();
+    group.position.set(0, centerY, centerZ);
+    group.rotation.x = SLOPE_ANGLE;
+
+    const snowMat = new THREE.MeshStandardMaterial({
+      color: vis.snowColor,
+      roughness: 0.85,
+      flatShading: true,
+    });
+    const sideMat = new THREE.MeshStandardMaterial({
+      color: vis.sideColor,
+      roughness: 0.9,
+      flatShading: true,
+    });
+
+    const floor = new THREE.Mesh(
+      new THREE.BoxGeometry(TRACK_HALF_WIDTH * 2, 0.8, length),
+      snowMat,
+    );
+    floor.position.set(0, -0.4, 0);
+    floor.receiveShadow = true;
+    group.add(floor);
+
+    // Track side banks / guardrails
+    for (const side of [-1, 1]) {
+      const bank = new THREE.Mesh(
+        new THREE.BoxGeometry(10, biome === 'halfpipe' ? 3.2 : 1.4, length),
+        sideMat,
+      );
+      bank.position.set(
+        side * (TRACK_HALF_WIDTH + 5),
+        biome === 'halfpipe' ? 1.1 : 0.25,
+        0,
+      );
+      if (biome === 'halfpipe') {
+        bank.rotation.z = side * 0.32;
+      }
+      bank.receiveShadow = true;
+      group.add(bank);
+
+      // Decorative lane border strips
+      const rail = new THREE.Mesh(
+        new THREE.BoxGeometry(0.45, 0.45, length),
+        new THREE.MeshStandardMaterial({ color: vis.accentColor, roughness: 0.6 }),
+      );
+      rail.position.set(side * (TRACK_HALF_WIDTH + 0.15), 0.2, 0);
+      group.add(rail);
+    }
+
+    this.trackFloorGroup.add(group);
+  }
+
+  private spawnChunk(
+    startZ: number,
+    endZ: number,
+    biome: BiomeId,
+    density: number,
+    seed: number,
+  ): void {
+    this.addFloorSegmentVisual(startZ, endZ, biome);
+    const chunk = generateTrackChunk({
+      startZ,
+      endZ,
+      startId: this.nextItemId,
+      biome,
+      density,
+      seed,
+    });
+    this.nextItemId = chunk.nextId;
+    this.nextGenZ = chunk.nextZ;
+    this.segments.push(...chunk.segments);
+
+    for (const item of chunk.items) {
+      const mesh = buildObstacleMesh(item.kind);
+      const gy = this.getGroundY(item.z, item.x);
+      mesh.position.set(item.x, gy + item.y, item.z);
+      if (
+        item.kind === 'ramp' ||
+        item.kind === 'boost_pad' ||
+        item.kind === 'car' ||
+        item.kind === 'train' ||
+        item.kind === 'rail'
+      ) {
+        mesh.rotation.x = SLOPE_ANGLE;
+      }
+      this.obstaclesGroup.add(mesh);
+      this.activeEntries.push({ item, mesh });
+    }
+  }
+
+  private getGroundY(z: number, x: number): number {
+    const slopeY = -z * SLOPE_GRADE;
+    for (const seg of this.segments) {
+      if (z >= seg.startZ && z <= seg.endZ && seg.isHalfPipe) {
+        const norm = Math.min(1.1, Math.abs(x) / TRACK_HALF_WIDTH);
+        return slopeY + norm * norm * 2.1;
+      }
+    }
+    return slopeY;
+  }
+
+  private getBiomeAt(z: number): BiomeId {
+    for (const seg of this.segments) {
+      if (z >= seg.startZ && z <= seg.endZ) {
+        return seg.biome;
+      }
+    }
+    return this.telemetry.biome;
+  }
+
+  private resetTelemetry(mode: GameMode, levelId: number): void {
+    const levelDef = LEVELS.find((l) => l.id === levelId) ?? LEVELS[0];
+    this.telemetry = {
+      mode,
+      levelId,
+      biome: mode === 'level' ? levelDef.biome : 'alpine',
+      distanceMeters: 0,
+      targetMeters: mode === 'level' ? levelDef.lengthMeters : 0,
+      progressPct: 0,
+      speedKmh: 0,
+      coinsCollected: 0,
+      score: 0,
+      flipsLanded: 0,
+      airTimeTotal: 0,
+      currentAirTime: 0,
+      nearMisses: 0,
+      snowmenSmashed: 0,
+      comboMultiplier: 1,
+      boostCharge: 35,
+      isBoosting: false,
+      slingshotPower: 0,
+      isSweetSpotLaunch: false,
+      reviveUsed: false,
+      avalancheGapMeters: 30,
+    };
+  }
+
+  public startRun(mode: GameMode, levelId = 1): void {
+    this.clearWorld();
+    this.resetTelemetry(mode, levelId);
+
+    this.riderX = 0;
+    this.riderTargetX = 0;
+    this.riderZ = -2.0;
+    this.riderY = this.getGroundY(this.riderZ, 0);
+    this.velX = 0;
+    this.velY = 0;
+    this.speedZ = 0;
+    this.flipAngle = 0;
+    this.flipsInCurrentJump = 0;
+    this.wasAirborne = false;
+    this.boostTimer = 0;
+    this.invincibleTimer = 0;
+    this.comboTimer = 0;
+    this.cameraShake = 0;
+    this.avalancheZ = -34;
+    this.slingshotHolding = false;
+    this.slingshotDir = 1;
+    this.slingshotDragStartY = null;
+
+    this.rider.root.position.set(0, this.riderY, this.riderZ);
+    this.rider.root.rotation.set(SLOPE_ANGLE, 0, 0);
+    this.rider.flipPivot.rotation.set(0, 0, 0);
+
+    if (mode === 'level') {
+      const levelDef = LEVELS.find((l) => l.id === levelId) ?? LEVELS[0];
+      this.applyBiomeVisuals(levelDef.biome, levelDef.weather);
+      this.spawnChunk(
+        -10,
+        levelDef.lengthMeters + 40,
+        levelDef.biome,
+        levelDef.hazardDensity,
+        1000 + levelId * 7919,
+      );
+      this.finishArch = buildFinishArch(TRACK_HALF_WIDTH);
+      this.finishArch.position.set(0, this.getGroundY(levelDef.lengthMeters, 0), levelDef.lengthMeters);
+      this.scene.add(this.finishArch);
+      if (this.avalancheMesh) this.avalancheMesh.visible = false;
+    } else {
+      this.applyBiomeVisuals('alpine');
+      for (let i = 0; i < 3; i++) {
+        this.spawnEndlessChunk();
+      }
+      if (this.avalancheMesh) {
+        this.avalancheMesh.visible = true;
+        this.avalancheMesh.position.set(0, this.getGroundY(this.avalancheZ, 0), this.avalancheZ);
+      }
+    }
+
+    this.slingshotGroup.visible = true;
+    this.updateSlingshotRopes();
+    this.ghostRecordSamples = [];
+    this.runTimeSeconds = 0;
+    this.lastGhostSampleTime = -1;
+    this.grindTickTimer = 0;
+    this.ghostPlaybackSamples = loadGhostRun(mode, levelId);
+    this.ghostMesh.visible = false;
+    this.landingRing.visible = false;
+    this.setPhase('slingshot');
+  }
+
+  private spawnEndlessChunk(): void {
+    const idx = this.endlessChunkIndex++;
+    const biome = getEndlessBiomeForChunk(idx);
+    const startZ = idx === 0 ? -10 : this.nextGenZ;
+    const endZ = idx === 0 ? 220 : startZ + 220;
+    const density = Math.min(1.42, 0.72 + idx * 0.08);
+    this.spawnChunk(startZ, endZ, biome, density, 4000 + idx * 3571 + Math.floor(Math.random() * 500));
+  }
+
+  public showMenuPreview(): void {
+    this.clearWorld();
+    this.resetTelemetry('level', 1);
+    this.applyBiomeVisuals('alpine');
+    this.addFloorSegmentVisual(-10, 140, 'alpine');
+    this.riderX = 0;
+    this.riderTargetX = 0;
+    this.riderZ = -1.5;
+    this.riderY = this.getGroundY(this.riderZ, 0);
+    this.rider.root.position.set(0, this.riderY, this.riderZ);
+    this.rider.root.rotation.set(SLOPE_ANGLE, 0, 0);
+    this.rider.flipPivot.rotation.set(0, 0, 0);
+    this.slingshotGroup.visible = true;
+    this.updateSlingshotRopes();
+    if (this.avalancheMesh) this.avalancheMesh.visible = false;
+    if (this.ghostMesh) this.ghostMesh.visible = false;
+    if (this.landingRing) this.landingRing.visible = false;
+    this.setPhase('menu');
+  }
+
+  public pauseRun(): void {
+    if (this.phase === 'playing') {
+      this.setPhase('paused');
+    }
+  }
+
+  public resumeRun(): void {
+    if (this.phase === 'paused') {
+      this.lastFrameMs = performance.now();
+      this.setPhase('playing');
+    }
+  }
+
+  public triggerBoost(): void {
+    if (this.phase !== 'playing') return;
+    if (this.boostTimer > 0 || this.telemetry.boostCharge < 35) return;
+    const sled = SLEDS.find((s) => s.id === this.save.equippedSled) ?? SLEDS[0];
+    const boostLvl = this.save.upgrades.boost;
+    this.boostTimer = (1.6 + boostLvl * 0.16) * (1 + sled.boostBonus);
+    this.telemetry.boostCharge = 0;
+    this.telemetry.isBoosting = true;
+    this.cameraShake = 0.35;
+    sound.playBoost();
+    triggerHaptic([35, 25, 60]);
+    this.callbacks.onCallout({
+      text: 'ROCKET BOOST!',
+      subtext: 'INVINCIBLE SPEED SURGE',
+      tone: 'cyan',
+    });
+  }
+
+  public reviveFromCrash(): void {
+    if (this.phase !== 'crashed' || this.telemetry.reviveUsed) return;
+    this.telemetry.reviveUsed = true;
+    analytics.trackRevive();
+    this.invincibleTimer = 2.6;
+    this.boostTimer = 1.2;
+    this.riderY = this.getGroundY(this.riderZ, this.riderX) + 0.6;
+    this.velY = -this.speedZ * SLOPE_GRADE + 3.0;
+    this.flipAngle = 0;
+    this.rider.flipPivot.rotation.set(0, 0, 0);
+    this.avalancheZ = Math.min(this.avalancheZ, this.riderZ - 26);
+    sound.playBoost();
+    triggerHaptic(50);
+    this.setPhase('playing');
+    this.callbacks.onCallout({
+      text: 'SECOND WIND!',
+      subtext: 'KEEP SURFING!',
+      tone: 'green',
+    });
+  }
+
+  private setPhase(next: GamePhase): void {
+    this.phase = next;
+    this.speedLinesEl.classList.toggle('active', next === 'playing' && (this.boostTimer > 0 || this.speedZ > 45));
+    this.callbacks.onPhaseChange(next);
+    this.callbacks.onTelemetry({ ...this.telemetry });
+  }
+
+  private releaseSlingshot(): void {
+    if (this.phase !== 'slingshot') return;
+    const power = Math.max(25, this.telemetry.slingshotPower);
+    const slingshotLvl = this.save.upgrades.slingshot;
+    const sweetSpotMin = Math.max(72, 84 - slingshotLvl * 1.1);
+    const isSweet = power >= sweetSpotMin;
+
+    this.telemetry.isSweetSpotLaunch = isSweet;
+    const baseLaunch = 28 + (power / 100) * 18 + slingshotLvl * 1.4;
+    this.speedZ = isSweet ? baseLaunch * 1.25 : baseLaunch;
+    this.velY = -this.speedZ * SLOPE_GRADE + (isSweet ? 5.2 : 2.8);
+    if (isSweet) {
+      this.boostTimer = 1.1;
+      this.telemetry.boostCharge = Math.min(100, this.telemetry.boostCharge + 30);
+    }
+
+    analytics.trackRunStart();
+    sound.playLaunch(power);
+    triggerHaptic(isSweet ? [25, 20, 45] : 25);
+    this.spawnParticles(this.riderX, 0.5, this.riderZ, 18, 0x22d3ee, 5);
+    this.setPhase('playing');
+
+    this.callbacks.onCallout(
+      isSweet
+        ? { text: 'SUPER LAUNCH!', subtext: `${Math.round(power)}% SWEET SPOT`, tone: 'gold' }
+        : { text: 'GO!', subtext: `${Math.round(power)}% LAUNCH`, tone: 'cyan' },
+    );
+  }
+
+  private updateSlingshotRopes(): void {
+    const pullZ = this.phase === 'slingshot' ? -1.5 - (this.telemetry.slingshotPower / 100) * 2.8 : -1.5;
+    const pullGroundY = -pullZ * SLOPE_GRADE;
+    if (this.phase === 'slingshot') {
+      this.riderZ = pullZ;
+      this.riderY = pullGroundY;
+      this.rider.root.position.set(0, pullGroundY, pullZ);
+    }
+
+    const targets: [THREE.Mesh, number][] = [
+      [this.ropeLeft, -3.1],
+      [this.ropeRight, 3.1],
+    ];
+    const postBaseY = -1.5 * SLOPE_GRADE;
+    const sledPos = new THREE.Vector3(0, pullGroundY + 0.4, pullZ - 0.5);
+    for (const [rope, postX] of targets) {
+      const postPos = new THREE.Vector3(postX, postBaseY + 1.5, 1.5);
+      const mid = postPos.clone().add(sledPos).multiplyScalar(0.5);
+      const len = postPos.distanceTo(sledPos);
+      rope.position.copy(mid);
+      rope.scale.set(1, 1, len);
+      rope.lookAt(sledPos);
+    }
+  }
+
+  private loop = (nowMs: number): void => {
+    if (this.disposed) return;
+    const dt = Math.min(0.05, Math.max(0.001, (nowMs - this.lastFrameMs) / 1000));
+    this.lastFrameMs = nowMs;
+    this.elapsedTime += dt;
+
+    this.step(dt);
+    this.renderer.render(this.scene, this.camera);
+    this.rafId = requestAnimationFrame(this.loop);
+  };
+
+  private step(dt: number): void {
+    // Animate coins, windmills, propeller
+    for (const entry of this.activeEntries) {
+      if (entry.item.kind === 'coin' && !entry.item.collected) {
+        entry.mesh.rotation.y += dt * 3.5;
+      } else if (entry.item.kind === 'windmill') {
+        const blades = entry.mesh.getObjectByName('windmill-blades');
+        if (blades) blades.rotation.z += dt * 2.2;
+      }
+      if (
+        entry.item.movingSpeedX &&
+        entry.item.movingRangeX &&
+        this.phase === 'playing'
+      ) {
+        const phase = this.elapsedTime * (entry.item.movingSpeedX * 0.45) + (entry.item.phaseOffset ?? 0);
+        entry.item.x = Math.sin(phase) * entry.item.movingRangeX;
+        entry.mesh.position.x = entry.item.x;
+      }
+    }
+
+    if (this.rider.propeller) {
+      this.rider.propeller.rotation.z += dt * (this.phase === 'playing' ? 24 : 5);
+    }
+
+    this.stepParticles(dt);
+    this.stepSnowAndShockwave(dt);
+
+    if (this.phase === 'menu') {
+      if (this.garageShowcase) {
+        this.slingshotGroup.visible = false;
+        this.rider.root.rotation.set(0.08, this.elapsedTime * 1.15, 0);
+        this.camera.position.lerp(
+          new THREE.Vector3(0, this.riderY + 2.35, this.riderZ - 4.5),
+          dt * 7,
+        );
+        this.camera.lookAt(0, this.riderY + 0.35, this.riderZ + 0.3);
+      } else {
+        this.slingshotGroup.visible = true;
+        this.rider.root.rotation.set(SLOPE_ANGLE, 0, 0);
+        this.camera.position.set(
+          Math.sin(this.elapsedTime * 0.6) * 1.4,
+          this.riderY + 5.9,
+          -9.2,
+        );
+        this.camera.lookAt(0, this.getGroundY(14, 0) + 0.5, 14);
+      }
+      return;
+    }
+
+    if (this.phase === 'slingshot') {
+      if (this.slingshotHolding && this.slingshotDragStartY === null) {
+        this.telemetry.slingshotPower += this.slingshotDir * dt * 115;
+        if (this.telemetry.slingshotPower >= 100) {
+          this.telemetry.slingshotPower = 100;
+          this.slingshotDir = -1;
+        } else if (this.telemetry.slingshotPower <= 15) {
+          this.telemetry.slingshotPower = 15;
+          this.slingshotDir = 1;
+        }
+      }
+      this.updateSlingshotRopes();
+      this.camera.position.lerp(
+        new THREE.Vector3(0, this.riderY + 5.8, this.riderZ - 8.0),
+        dt * 6,
+      );
+      this.camera.lookAt(0, this.getGroundY(16, 0) + 0.5, 16);
+      this.callbacks.onTelemetry({ ...this.telemetry });
+      return;
+    }
+
+    if (this.phase !== 'playing') {
+      this.cameraShake = Math.max(0, this.cameraShake - dt * 2.2);
+      this.camera.position.x += (Math.random() - 0.5) * this.cameraShake * 0.6;
+      return;
+    }
+
+    // --- ACTIVE PLAYING STEP ---
+    if (this.riderZ > 18) {
+      this.slingshotGroup.visible = false;
+    }
+
+    const sled = SLEDS.find((s) => s.id === this.save.equippedSled) ?? SLEDS[0];
+    const speedUpgrade = (this.save.upgrades.speed - 1) * 1.6;
+    const levelDef = LEVELS.find((l) => l.id === this.telemetry.levelId) ?? LEVELS[0];
+    const baseCruise =
+      (this.telemetry.mode === 'level' ? levelDef.baseSpeed : 32 + Math.min(18, this.riderZ * 0.008)) +
+      sled.speedBonus +
+      speedUpgrade;
+    const maxCruise =
+      (this.telemetry.mode === 'level' ? levelDef.maxSpeed : 68) + sled.speedBonus + speedUpgrade;
+
+    if (this.boostTimer > 0) {
+      this.boostTimer = Math.max(0, this.boostTimer - dt);
+      this.telemetry.isBoosting = this.boostTimer > 0;
+    } else {
+      this.telemetry.isBoosting = false;
+    }
+
+    if (this.invincibleTimer > 0) {
+      this.invincibleTimer = Math.max(0, this.invincibleTimer - dt);
+    }
+
+    if (this.comboTimer > 0) {
+      this.comboTimer -= dt;
+      if (this.comboTimer <= 0) {
+        this.telemetry.comboMultiplier = 1;
+      }
+    }
+
+    // Rocket flame visuals
+    const showFlames = this.boostTimer > 0 || this.speedZ > 48;
+    for (const flame of this.rider.flames) {
+      flame.visible = showFlames;
+      if (showFlames) {
+        const pulse = 0.85 + Math.random() * 0.45;
+        flame.scale.set(1, pulse, 1);
+      }
+    }
+
+    const targetSpeed = this.boostTimer > 0 ? maxCruise + 18 : Math.min(maxCruise, baseCruise + this.riderZ * 0.012);
+    this.speedZ += (targetSpeed - this.speedZ) * Math.min(1, dt * 2.8);
+
+    // Tighter, zero-float lateral steering
+    let keyAxis = 0;
+    if (this.keysDown.has('ArrowLeft') || this.keysDown.has('KeyA')) keyAxis += 1;
+    if (this.keysDown.has('ArrowRight') || this.keysDown.has('KeyD')) keyAxis -= 1;
+
+    const maxLatX = TRACK_HALF_WIDTH - 0.65;
+    const weatherProfile = WEATHER_PROFILES[this.currentWeather];
+    if (weatherProfile.crosswindStrength > 0) {
+      this.riderTargetX +=
+        Math.sin(this.elapsedTime * 1.4) * weatherProfile.crosswindStrength * dt * 0.7;
+    }
+    if (keyAxis !== 0) {
+      const keySteerSpeed = 21 + sled.steerBonus * 1.6 + (this.save.upgrades.speed - 1) * 0.9;
+      this.riderTargetX += keyAxis * keySteerSpeed * dt;
+    }
+    this.riderTargetX = Math.max(-maxLatX, Math.min(maxLatX, this.riderTargetX));
+
+    const prevX = this.riderX;
+    this.riderX += (this.riderTargetX - this.riderX) * Math.min(1, dt * 25);
+    if (this.riderX > maxLatX) {
+      this.riderX = maxLatX;
+      this.riderTargetX = maxLatX;
+    } else if (this.riderX < -maxLatX) {
+      this.riderX = -maxLatX;
+      this.riderTargetX = -maxLatX;
+    }
+    this.velX = (this.riderX - prevX) / dt;
+
+    this.riderZ += this.speedZ * dt;
+
+    // Vertical gravity & sloped / half-pipe ground elevation
+    const groundY = this.getGroundY(this.riderZ, this.riderX);
+    const slopeVelY = -this.speedZ * SLOPE_GRADE;
+    const airborne = this.riderY > groundY + 0.14 || this.velY > slopeVelY + 0.5;
+
+    if (airborne) {
+      this.velY -= 25 * dt;
+      this.riderY += this.velY * dt;
+      this.telemetry.airTimeTotal += dt;
+      this.telemetry.currentAirTime += dt;
+
+      // Tuck & Flip when holding space/up/pointer while airborne!
+      const wantFlip =
+        this.pointerDown ||
+        this.keysDown.has('Space') ||
+        this.keysDown.has('ArrowUp') ||
+        this.keysDown.has('KeyW');
+
+      if (wantFlip) {
+        const flipSpeed = 9.2;
+        this.flipAngle += flipSpeed * dt;
+        const completed = Math.floor(this.flipAngle / (Math.PI * 2));
+        if (completed > this.flipsInCurrentJump) {
+          this.flipsInCurrentJump = completed;
+          sound.playFlip();
+          this.callbacks.onCallout({
+            text: completed === 1 ? 'FRONT FLIP!' : `${completed}x FLIP!`,
+            tone: 'gold',
+          });
+        }
+      } else {
+        // Gentle auto-stabilize toward nearest upright multiple
+        const nearest = Math.round(this.flipAngle / (Math.PI * 2)) * (Math.PI * 2);
+        this.flipAngle += (nearest - this.flipAngle) * Math.min(1, dt * 7);
+      }
+
+      if (this.riderY <= groundY) {
+        this.riderY = groundY;
+        this.velY = slopeVelY;
+
+        const twoPi = Math.PI * 2;
+        const remainder = Math.abs(((this.flipAngle % twoPi) + twoPi) % twoPi);
+        const distFromUpright = Math.min(remainder, twoPi - remainder);
+
+        if (this.flipsInCurrentJump > 0 && distFromUpright < 1.05) {
+          // Clean landing reward!
+          const bonusPts = 120 * this.flipsInCurrentJump * this.telemetry.comboMultiplier;
+          this.telemetry.flipsLanded += this.flipsInCurrentJump;
+          this.telemetry.score += bonusPts;
+          this.telemetry.comboMultiplier = Math.min(5, this.telemetry.comboMultiplier + 1);
+          this.comboTimer = 4.5;
+          this.telemetry.boostCharge = Math.min(
+            100,
+            this.telemetry.boostCharge + 22 * this.flipsInCurrentJump,
+          );
+          this.speedZ += 8;
+          sound.playPerfectLanding();
+          this.triggerShockwave(0x4ade80);
+          this.spawnParticles(this.riderX, this.riderY + 0.2, this.riderZ, 16, 0xfacc15, 4.5);
+          this.callbacks.onCallout({
+            text: `PERFECT LANDING! +${bonusPts}`,
+            subtext: `${this.telemetry.comboMultiplier}x COMBO`,
+            tone: 'green',
+          });
+        } else if (distFromUpright > 2.35 && this.invincibleTimer <= 0 && this.boostTimer <= 0) {
+          // Completely upside down wipeout!
+          this.triggerCrash('WIPEOUT! LAND UPRIGHT');
+          return;
+        }
+
+        this.flipAngle = 0;
+        this.flipsInCurrentJump = 0;
+        this.telemetry.currentAirTime = 0;
+        this.wasAirborne = false;
+      } else {
+        this.wasAirborne = true;
+      }
+    } else {
+      this.riderY = groundY;
+      this.velY = slopeVelY;
+      this.flipAngle = 0;
+      this.flipsInCurrentJump = 0;
+      this.telemetry.currentAirTime = 0;
+      this.wasAirborne = false;
+
+      // Snow trail spray while carving
+      if (Math.random() < 0.75) {
+        this.spawnParticles(
+          this.riderX + (Math.random() - 0.5) * 0.5,
+          this.riderY + 0.15,
+          this.riderZ - 0.9,
+          1,
+          this.boostTimer > 0 ? 0xf97316 : 0xffffff,
+          1.4,
+        );
+      }
+    }
+
+    // Apply transform, slope pitch & crisp banking tilt
+    this.rider.root.position.set(this.riderX, this.riderY, this.riderZ);
+    const bankZ = Math.max(-0.46, Math.min(0.46, -this.velX * 0.024));
+    const pitchX = this.wasAirborne ? SLOPE_ANGLE * 0.45 : SLOPE_ANGLE;
+    this.rider.root.rotation.set(pitchX, 0, bankZ);
+    this.rider.flipPivot.rotation.set(this.flipAngle, 0, 0);
+
+    // Ground landing shadow marker while airborne
+    const heightAboveGround = Math.max(0, this.riderY - groundY);
+    if (heightAboveGround > 0.25) {
+      this.landingRing.visible = true;
+      this.landingRing.position.set(this.riderX, groundY + 0.07, this.riderZ);
+      const ringScale = Math.max(0.45, 1.1 - heightAboveGround * 0.08);
+      this.landingRing.scale.setScalar(ringScale);
+    } else {
+      this.landingRing.visible = false;
+    }
+
+    // Ghost racer recording & playback
+    this.runTimeSeconds += dt;
+    if (this.runTimeSeconds - this.lastGhostSampleTime >= 0.2) {
+      this.lastGhostSampleTime = this.runTimeSeconds;
+      this.ghostRecordSamples.push({
+        t: Number(this.runTimeSeconds.toFixed(2)),
+        x: Number(this.riderX.toFixed(2)),
+        y: Number(this.riderY.toFixed(2)),
+        z: Number(this.riderZ.toFixed(2)),
+      });
+    }
+    if (this.ghostPlaybackSamples) {
+      const gPos = sampleGhostPosition(this.ghostPlaybackSamples, this.runTimeSeconds);
+      if (gPos) {
+        this.ghostMesh.visible = true;
+        this.ghostMesh.position.set(gPos.x, gPos.y, gPos.z);
+        this.ghostMesh.rotation.set(SLOPE_ANGLE, 0, 0);
+      } else {
+        this.ghostMesh.visible = false;
+      }
+    }
+
+    // Check collisions, coins, ramps, rings, rails, near-misses
+    if (!this.checkInteractions(dt)) {
+      return;
+    }
+
+    // Endless chunk streaming & biome transition
+    if (this.telemetry.mode === 'endless') {
+      if (this.riderZ + 210 > this.nextGenZ) {
+        this.spawnEndlessChunk();
+      }
+      const curBiome = this.getBiomeAt(this.riderZ);
+      if (curBiome !== this.telemetry.biome) {
+        this.telemetry.biome = curBiome;
+        this.applyBiomeVisuals(curBiome);
+        this.callbacks.onCallout({
+          text: BIOME_VISUALS[curBiome].label.toUpperCase(),
+          subtext: 'NEW ZONE!',
+          tone: 'cyan',
+        });
+      }
+
+      // Avalanche chaser
+      const avalancheSpeed = Math.max(24, baseCruise - 3.5 + this.riderZ * 0.004);
+      this.avalancheZ += avalancheSpeed * dt;
+      if (this.avalancheZ > this.riderZ - 2.2 && this.invincibleTimer <= 0 && this.boostTimer <= 0) {
+        this.triggerCrash('CAUGHT BY THE AVALANCHE!');
+        return;
+      }
+      this.telemetry.avalancheGapMeters = Math.max(0, Math.round(this.riderZ - this.avalancheZ));
+      if (this.avalancheMesh) {
+        this.avalancheMesh.position.set(0, this.getGroundY(this.avalancheZ, 0), this.avalancheZ);
+        this.avalancheMesh.rotation.x += dt * 2.5;
+      }
+    }
+
+    // Cleanup far-behind entries
+    const cullZ = this.riderZ - 26;
+    if (this.activeEntries.length > 0 && this.activeEntries[0].item.z < cullZ) {
+      this.activeEntries = this.activeEntries.filter((entry) => {
+        if (entry.item.z < cullZ) {
+          this.obstaclesGroup.remove(entry.mesh);
+          return false;
+        }
+        return true;
+      });
+    }
+
+    // Update telemetry
+    this.telemetry.distanceMeters = Math.max(0, Math.round(this.riderZ));
+    this.telemetry.speedKmh = Math.round(this.speedZ * 2.4);
+    this.telemetry.score += Math.round(this.speedZ * dt * 0.45 * this.telemetry.comboMultiplier);
+
+    if (this.telemetry.mode === 'level') {
+      const pct = Math.min(100, Math.round((this.riderZ / this.telemetry.targetMeters) * 100));
+      this.telemetry.progressPct = pct;
+      if (this.riderZ >= this.telemetry.targetMeters) {
+        sound.playWin();
+        triggerHaptic([35, 40, 80]);
+        saveGhostRunIfBest(this.telemetry.mode, this.telemetry.levelId, this.ghostRecordSamples);
+        analytics.trackRunEnd(this.telemetry.distanceMeters, true);
+        this.setPhase('finished');
+        this.callbacks.onFinishRun(true);
+        return;
+      }
+    }
+
+    // Camera follow + steeper downhill framing & FOV kick
+    const targetFov = this.boostTimer > 0 ? 77 : 64 + Math.min(10, (this.speedZ - 26) * 0.28);
+    this.camera.fov += (targetFov - this.camera.fov) * Math.min(1, dt * 6);
+    this.camera.updateProjectionMatrix();
+
+    this.speedLinesEl.classList.toggle(
+      'active',
+      this.boostTimer > 0 || this.speedZ > 47,
+    );
+
+    const aheadZ = this.riderZ + 16;
+    const aheadGroundY = this.getGroundY(aheadZ, this.riderX * 0.45);
+    const camTargetPos = new THREE.Vector3(
+      this.riderX * 0.64,
+      this.riderY + 6.3 + (this.wasAirborne ? 1.0 : 0),
+      this.riderZ - 8.4,
+    );
+    this.camera.position.lerp(camTargetPos, Math.min(1, dt * 10));
+    this.camera.lookAt(this.riderX * 0.45, aheadGroundY + 0.65, aheadZ);
+
+    // Move sun shadow frustum with rider
+    this.sunLight.position.set(this.riderX + 18, this.riderY + 32, this.riderZ - 10);
+    this.sunLight.target.position.set(this.riderX, this.riderY, this.riderZ + 14);
+
+    this.callbacks.onTelemetry({ ...this.telemetry });
+  }
+
+  private checkInteractions(dt: number): boolean {
+    const magnetRadius = 1.45 + (this.save.upgrades.magnet - 1) * 0.45;
+    const coinValue = 1 + Math.floor((this.save.upgrades.magnet - 1) / 3);
+    this.grindTickTimer = Math.max(0, this.grindTickTimer - dt);
+
+    for (const entry of this.activeEntries) {
+      const item = entry.item;
+      if (item.collected || item.smashed) continue;
+
+      const dz = Math.abs(item.z - this.riderZ);
+      const dx = Math.abs(item.x - this.riderX);
+
+      if (item.kind === 'coin') {
+        const coinWorldY = this.getGroundY(item.z, item.x) + item.y;
+        const dy = Math.abs(coinWorldY - (this.riderY + 0.7));
+        if (dz < magnetRadius && dx < magnetRadius && dy < 2.2) {
+          item.collected = true;
+          entry.mesh.visible = false;
+          this.telemetry.coinsCollected += coinValue * this.telemetry.comboMultiplier;
+          this.telemetry.score += 15 * this.telemetry.comboMultiplier;
+          this.telemetry.boostCharge = Math.min(100, this.telemetry.boostCharge + 3.5);
+          sound.playCoin(this.telemetry.comboMultiplier);
+          this.spawnParticles(item.x, coinWorldY + 0.4, item.z, 6, 0xfacc15, 2.5);
+        }
+        continue;
+      }
+
+      if (item.kind === 'ring') {
+        const ringWorldY = this.getGroundY(item.z, item.x) + item.y;
+        const dy = Math.abs(ringWorldY - (this.riderY + 0.7));
+        if (dz < 1.8 && dx < 1.8 && dy < 2.0) {
+          item.collected = true;
+          entry.mesh.visible = false;
+          this.telemetry.comboMultiplier = Math.min(5, this.telemetry.comboMultiplier + 1);
+          this.comboTimer = 4.5;
+          const pts = 110 * this.telemetry.comboMultiplier;
+          this.telemetry.score += pts;
+          this.telemetry.boostCharge = Math.min(100, this.telemetry.boostCharge + 18);
+          this.speedZ += 7;
+          sound.playPerfectLanding();
+          triggerHaptic(22);
+          this.triggerShockwave(0xfacc15);
+          this.spawnParticles(item.x, ringWorldY, item.z, 14, 0xfacc15, 4.2);
+          this.callbacks.onCallout({
+            text: `SPEED RING! +${pts}`,
+            subtext: `${this.telemetry.comboMultiplier}x COMBO`,
+            tone: 'gold',
+          });
+        }
+        continue;
+      }
+
+      if (item.kind === 'rail') {
+        const groundHere = this.getGroundY(this.riderZ, this.riderX);
+        const riderAbove = this.riderY - groundHere;
+        if (dz < item.depth * 0.5 && dx < 0.9 && riderAbove <= 1.75) {
+          this.riderY = groundHere + 0.95;
+          this.velY = -this.speedZ * SLOPE_GRADE;
+          this.speedZ += 4 * dt;
+          if (this.grindTickTimer <= 0) {
+            this.grindTickTimer = 0.16;
+            this.telemetry.score += 25 * this.telemetry.comboMultiplier;
+            this.telemetry.boostCharge = Math.min(100, this.telemetry.boostCharge + 4);
+            sound.playCoin(this.telemetry.comboMultiplier + 1);
+            this.spawnParticles(this.riderX, this.riderY, this.riderZ, 4, 0x22d3ee, 2.2);
+            if (!item.nearMissed) {
+              item.nearMissed = true;
+              this.callbacks.onCallout({ text: 'ICE RAIL GRIND!', tone: 'cyan' });
+            }
+          }
+        }
+        continue;
+      }
+
+      if (item.kind === 'ramp') {
+        const groundHere = this.getGroundY(this.riderZ, this.riderX);
+        const slopeVelY = -this.speedZ * SLOPE_GRADE;
+        if (
+          dz < 2.1 &&
+          dx < item.width * 0.62 &&
+          this.riderY <= groundHere + 1.15 &&
+          this.velY <= slopeVelY + 1.5
+        ) {
+          this.velY = slopeVelY + 12.6 + Math.min(3.0, this.speedZ * 0.05);
+          this.speedZ += 4.5;
+          sound.playRamp();
+          triggerHaptic(20);
+          this.spawnParticles(this.riderX, this.riderY + 0.3, this.riderZ, 10, 0xfacc15, 3.2);
+          this.callbacks.onCallout({
+            text: 'HOLD TO FLIP!',
+            tone: 'cyan',
+          });
+        }
+        continue;
+      }
+
+      if (item.kind === 'boost_pad') {
+        const groundHere = this.getGroundY(this.riderZ, this.riderX);
+        if (dz < 2.0 && dx < item.width * 0.65 && this.riderY - groundHere < 1.3) {
+          this.speedZ += 12;
+          this.telemetry.boostCharge = Math.min(100, this.telemetry.boostCharge + 24);
+          this.boostTimer = Math.max(this.boostTimer, 0.9);
+          sound.playBoost();
+          this.callbacks.onCallout({ text: 'TURBO PAD!', tone: 'cyan' });
+          item.collected = true;
+        }
+        continue;
+      }
+
+      // Solid / Smashable Obstacles
+      const hitZ = item.depth * 0.45 + 0.65;
+      const hitX = item.width * 0.44 + 0.55;
+      const hitY = item.height + 0.2;
+      const obsGroundY = this.getGroundY(item.z, item.x);
+      const riderAboveObs = this.riderY - obsGroundY;
+
+      if (dz < hitZ && dx < hitX && riderAboveObs < hitY) {
+        if (item.smashable || this.boostTimer > 0 || this.invincibleTimer > 0) {
+          item.smashed = true;
+          entry.mesh.visible = false;
+          this.telemetry.snowmenSmashed += 1;
+          const pts = 80 * this.telemetry.comboMultiplier;
+          this.telemetry.score += pts;
+          this.telemetry.coinsCollected += 5;
+          this.telemetry.boostCharge = Math.min(100, this.telemetry.boostCharge + 10);
+          sound.playSmash();
+          this.spawnParticles(
+            item.x,
+            obsGroundY + 1.0,
+            item.z,
+            14,
+            item.kind === 'snowman' ? 0xffffff : 0xf97316,
+            5.0,
+          );
+          if (item.kind === 'snowman') {
+            this.callbacks.onCallout({
+              text: `SNOWMAN SMASH! +${pts}`,
+              tone: 'gold',
+            });
+          }
+          continue;
+        }
+
+        // Real crash!
+        this.triggerCrash('CRASHED!');
+        return false;
+      }
+
+      // Near-miss check when passing beside obstacle
+      if (
+        !item.nearMissed &&
+        item.z < this.riderZ - 0.5 &&
+        item.z > this.riderZ - 3.0 &&
+        dx >= hitX &&
+        dx < hitX + 1.15 &&
+        riderAboveObs < hitY + 0.8
+      ) {
+        item.nearMissed = true;
+        this.telemetry.nearMisses += 1;
+        this.telemetry.comboMultiplier = Math.min(5, this.telemetry.comboMultiplier + 1);
+        this.comboTimer = 4.2;
+        const pts = 60 * this.telemetry.comboMultiplier;
+        this.telemetry.score += pts;
+        this.telemetry.boostCharge = Math.min(100, this.telemetry.boostCharge + 16);
+        sound.playNearMiss();
+        this.callbacks.onCallout({
+          text: `NEAR MISS! +${pts}`,
+          subtext: `${this.telemetry.comboMultiplier}x COMBO`,
+          tone: 'gold',
+        });
+      }
+    }
+
+    return true;
+  }
+
+  private triggerCrash(reason: string): void {
+    sound.playCrash();
+    triggerHaptic([60, 30, 90]);
+    this.cameraShake = 0.75;
+    this.landingRing.visible = false;
+    this.spawnParticles(this.riderX, this.riderY + 0.6, this.riderZ, 24, 0xffffff, 6.2);
+    if (this.telemetry.mode === 'endless') {
+      saveGhostRunIfBest(this.telemetry.mode, this.telemetry.levelId, this.ghostRecordSamples);
+    }
+    analytics.trackRunEnd(this.telemetry.distanceMeters, false, reason);
+    this.setPhase('crashed');
+    this.callbacks.onCallout({
+      text: reason,
+      tone: 'danger',
+    });
+    if (this.telemetry.reviveUsed) {
+      this.callbacks.onFinishRun(false);
+    }
+  }
+
+  private stepParticles(dt: number): void {
+    for (const p of this.particles) {
+      if (p.life <= 0) continue;
+      p.life -= dt;
+      if (p.life <= 0) {
+        p.mesh.visible = false;
+        continue;
+      }
+      p.vy -= 12 * dt;
+      p.mesh.position.x += p.vx * dt;
+      p.mesh.position.y += p.vy * dt;
+      p.mesh.position.z += p.vz * dt;
+      const s = p.life / p.maxLife;
+      p.mesh.scale.setScalar(s);
+    }
+  }
+
+  private stepSnowAndShockwave(dt: number): void {
+    const wp = WEATHER_PROFILES[this.currentWeather];
+    if (this.snowPoints) {
+      const posAttr = this.snowPoints.geometry.getAttribute('position') as THREE.BufferAttribute;
+      const arr = this.snowPositions;
+      const count = arr.length / 3;
+      const minY = this.riderY - 4;
+      const maxY = this.riderY + 14;
+      const minZ = this.riderZ - 10;
+      const maxZ = this.riderZ + 38;
+      const minX = this.riderX - 18;
+      const maxX = this.riderX + 18;
+      for (let i = 0; i < count; i++) {
+        arr[i * 3 + 1] -= dt * wp.fallSpeed;
+        arr[i * 3] +=
+          wp.windX * dt + Math.sin(this.elapsedTime * 1.8 + i) * dt * 0.8;
+        if (arr[i * 3 + 1] < minY) arr[i * 3 + 1] = maxY;
+        if (arr[i * 3] < minX) arr[i * 3] = maxX;
+        else if (arr[i * 3] > maxX) arr[i * 3] = minX;
+        if (arr[i * 3 + 2] < minZ || arr[i * 3 + 2] > maxZ) {
+          arr[i * 3 + 2] = minZ + Math.random() * 48;
+          arr[i * 3] = this.riderX + (Math.random() - 0.5) * 32;
+        }
+      }
+      posAttr.needsUpdate = true;
+    }
+
+    if (wp.hasLightning && (this.phase === 'playing' || this.phase === 'menu')) {
+      this.lightningCooldown -= dt;
+      if (this.lightningCooldown <= 0) {
+        this.lightningCooldown = 3.6 + Math.random() * 4.4;
+        this.lightningFlash = 1.0;
+        if (this.phase === 'playing') {
+          this.cameraShake = Math.max(this.cameraShake, 0.24);
+          this.triggerShockwave(0x38bdf8);
+          sound.playThunder();
+        }
+      }
+    }
+
+    if (this.lightningFlash > 0) {
+      this.lightningFlash = Math.max(0, this.lightningFlash - dt * 4.5);
+      const baseColor = new THREE.Color(wp.fogColor);
+      const flashColor = new THREE.Color(0xe0f2fe);
+      this.scene.background = baseColor.clone().lerp(flashColor, this.lightningFlash * 0.78);
+      this.sunLight.intensity = 1.25 + this.lightningFlash * 2.2;
+    } else if (this.sunLight.intensity !== 1.25) {
+      this.sunLight.intensity = 1.25;
+      this.scene.background = new THREE.Color(wp.fogColor);
+    }
+
+    if (this.shockwaveLife > 0) {
+      this.shockwaveLife -= dt;
+      const progress = 1 - Math.max(0, this.shockwaveLife) / 0.42;
+      this.shockwaveRing.position.set(this.riderX, this.riderY + 0.15, this.riderZ);
+      this.shockwaveRing.scale.setScalar(0.7 + progress * 3.6);
+      const mat = this.shockwaveRing.material as THREE.MeshBasicMaterial;
+      mat.opacity = Math.max(0, (1 - progress) * 0.85);
+      if (this.shockwaveLife <= 0) {
+        this.shockwaveRing.visible = false;
+      }
+    }
+  }
+
+  private bindInputs(): void {
+    window.addEventListener('resize', this.handleResize);
+    window.addEventListener('keydown', this.handleKeyDown);
+    window.addEventListener('keyup', this.handleKeyUp);
+
+    this.canvas.addEventListener('pointerdown', this.handlePointerDown);
+    window.addEventListener('pointermove', this.handlePointerMove);
+    window.addEventListener('pointerup', this.handlePointerUp);
+    window.addEventListener('pointercancel', this.handlePointerUp);
+  }
+
+  private handleResize = (): void => {
+    const w = this.container.clientWidth || 390;
+    const h = this.container.clientHeight || 740;
+    this.renderer.setSize(w, h, false);
+    this.camera.aspect = w / h;
+    this.camera.updateProjectionMatrix();
+  };
+
+  private handleKeyDown = (e: KeyboardEvent): void => {
+    this.keysDown.add(e.code);
+    if (this.phase === 'slingshot' && (e.code === 'Space' || e.code === 'ArrowDown' || e.code === 'KeyS')) {
+      e.preventDefault();
+      this.slingshotHolding = true;
+    } else if (this.phase === 'playing' && (e.code === 'ShiftLeft' || e.code === 'ShiftRight' || e.code === 'KeyE')) {
+      this.triggerBoost();
+    } else if (e.code === 'Escape' || e.code === 'KeyP') {
+      if (this.phase === 'playing') this.pauseRun();
+      else if (this.phase === 'paused') this.resumeRun();
+    }
+  };
+
+  private handleKeyUp = (e: KeyboardEvent): void => {
+    this.keysDown.delete(e.code);
+    if (this.phase === 'slingshot' && (e.code === 'Space' || e.code === 'ArrowDown' || e.code === 'KeyS')) {
+      this.slingshotHolding = false;
+      this.releaseSlingshot();
+    }
+  };
+
+  private handlePointerDown = (e: PointerEvent): void => {
+    this.pointerDown = true;
+    this.lastPointerX = e.clientX;
+    if (this.phase === 'slingshot') {
+      this.slingshotHolding = true;
+      this.slingshotDragStartY = e.clientY;
+    }
+  };
+
+  private handlePointerMove = (e: PointerEvent): void => {
+    if (!this.pointerDown) return;
+    if (this.phase === 'slingshot' && this.slingshotDragStartY !== null) {
+      const dragDown = Math.max(0, e.clientY - this.slingshotDragStartY);
+      if (dragDown > 8) {
+        this.telemetry.slingshotPower = Math.min(100, Math.round((dragDown / 130) * 100));
+      } else {
+        this.slingshotDragStartY = null;
+      }
+      return;
+    }
+    if (this.phase === 'playing') {
+      const dx = e.clientX - this.lastPointerX;
+      this.lastPointerX = e.clientX;
+      const viewWidth = this.container.clientWidth || 390;
+      const trackSpan = (TRACK_HALF_WIDTH - 0.65) * 2;
+      // Moving right on screen shifts toward -X because camera looks down +Z
+      this.riderTargetX -= (dx / viewWidth) * trackSpan * 1.5;
+    }
+  };
+
+  private handlePointerUp = (): void => {
+    if (!this.pointerDown) return;
+    this.pointerDown = false;
+    if (this.phase === 'slingshot' && this.slingshotHolding) {
+      this.slingshotHolding = false;
+      this.slingshotDragStartY = null;
+      this.releaseSlingshot();
+    }
+  };
+
+  public dispose(): void {
+    this.disposed = true;
+    cancelAnimationFrame(this.rafId);
+    window.removeEventListener('resize', this.handleResize);
+    window.removeEventListener('keydown', this.handleKeyDown);
+    window.removeEventListener('keyup', this.handleKeyUp);
+    this.canvas.removeEventListener('pointerdown', this.handlePointerDown);
+    window.removeEventListener('pointermove', this.handlePointerMove);
+    window.removeEventListener('pointerup', this.handlePointerUp);
+    window.removeEventListener('pointercancel', this.handlePointerUp);
+    this.renderer.dispose();
+  }
+}

@@ -1,0 +1,18 @@
+{
+  "name": "FrostFlip: Sled Rush 3D",
+  "short_name": "FrostFlip",
+  "description": "High-speed downhill sled surfing, air flip combos, and endless avalanche escapes.",
+  "start_url": "/",
+  "display": "standalone",
+  "orientation": "portrait",
+  "background_color": "#0d2645",
+  "theme_color": "#0284c7",
+  "icons": [
+    {
+      "src": "/icon.svg",
+      "sizes": "any",
+      "type": "image/svg+xml",
+      "purpose": "any maskable"
+    }
+  ]
+}
