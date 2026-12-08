@@ -1,8 +1,48 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 128 128">
-  <rect width="128" height="128" rx="28" fill="#0F172A"/>
-  <rect x="8" y="8" width="112" height="112" rx="22" fill="#22D3EE" stroke="#FFFFFF" stroke-width="4"/>
-  <path d="M12 92 L58 58 L82 74 L116 44 L116 116 L12 116 Z" fill="#F8FAFC" stroke="#0F172A" stroke-width="4" stroke-linejoin="round"/>
-  <path d="M36 74 L88 46 L96 58 L44 86 Z" fill="#FACC15" stroke="#0F172A" stroke-width="4" stroke-linejoin="round"/>
-  <circle cx="58" cy="44" r="14" fill="#0F172A" stroke="#FFFFFF" stroke-width="3.5"/>
-  <polygon points="68,42 80,45 69,49" fill="#F97316" stroke="#0F172A" stroke-width="2" stroke-linejoin="round"/>
+  <defs>
+    <linearGradient id="sky" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="#0284c7"/>
+      <stop offset="100%" stop-color="#38bdf8"/>
+    </linearGradient>
+    <linearGradient id="snow" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="#ffffff"/>
+      <stop offset="100%" stop-color="#bae6fd"/>
+    </linearGradient>
+  </defs>
+  <!-- Rounded outer frame -->
+  <rect width="128" height="128" rx="28" fill="#0f172a"/>
+  <rect x="6" y="6" width="116" height="116" rx="24" fill="url(#sky)"/>
+  <!-- Snow slope base -->
+  <path d="M6 94 Q64 78 122 96 L122 122 L6 122 Z" fill="url(#snow)" stroke="#0f172a" stroke-width="3"/>
+  <!-- Sled edge -->
+  <path d="M26 98 Q64 110 104 94 L108 103 Q64 119 22 106 Z" fill="#facc15" stroke="#0f172a" stroke-width="3.5" stroke-linejoin="round"/>
+  <!-- Penguin flippers -->
+  <ellipse cx="32" cy="76" rx="10" ry="18" transform="rotate(24 32 76)" fill="#1e293b" stroke="#0f172a" stroke-width="3.5"/>
+  <ellipse cx="96" cy="76" rx="10" ry="18" transform="rotate(-24 96 76)" fill="#1e293b" stroke="#0f172a" stroke-width="3.5"/>
+  <!-- Penguin body -->
+  <ellipse cx="64" cy="74" rx="30" ry="29" fill="#1e293b" stroke="#0f172a" stroke-width="3.5"/>
+  <!-- White belly -->
+  <ellipse cx="64" cy="80" rx="20" ry="21" fill="#ffffff"/>
+  <!-- Penguin head -->
+  <circle cx="64" cy="48" r="24" fill="#1e293b" stroke="#0f172a" stroke-width="3.5"/>
+  <!-- White face cheeks -->
+  <circle cx="55" cy="49" r="10.5" fill="#ffffff"/>
+  <circle cx="73" cy="49" r="10.5" fill="#ffffff"/>
+  <!-- Sky-blue winter beanie -->
+  <path d="M40 42 Q64 24 88 42 L86 33 Q64 17 42 33 Z" fill="#38bdf8" stroke="#0f172a" stroke-width="3" stroke-linejoin="round"/>
+  <path d="M41 36 Q64 14 87 36" fill="#0284c7" stroke="#0f172a" stroke-width="3" stroke-linejoin="round"/>
+  <circle cx="64" cy="19" r="6" fill="#ffffff" stroke="#0f172a" stroke-width="2.5"/>
+  <!-- Eyes -->
+  <circle cx="55" cy="48" r="4" fill="#0f172a"/>
+  <circle cx="73" cy="48" r="4" fill="#0f172a"/>
+  <circle cx="56.3" cy="46.7" r="1.4" fill="#ffffff"/>
+  <circle cx="74.3" cy="46.7" r="1.4" fill="#ffffff"/>
+  <!-- Rosy cheeks -->
+  <ellipse cx="47" cy="54" rx="3.2" ry="2" fill="#fb7185" opacity="0.7"/>
+  <ellipse cx="81" cy="54" rx="3.2" ry="2" fill="#fb7185" opacity="0.7"/>
+  <!-- Bright orange beak -->
+  <polygon points="57,53 71,53 64,62" fill="#f97316" stroke="#0f172a" stroke-width="2.5" stroke-linejoin="round"/>
+  <!-- Sky-blue scarf -->
+  <rect x="46" y="65" width="36" height="8.5" rx="4" fill="#38bdf8" stroke="#0f172a" stroke-width="2.5"/>
+  <path d="M72 69 L81 84 L72 86 L66 72 Z" fill="#0284c7" stroke="#0f172a" stroke-width="2.5" stroke-linejoin="round"/>
 </svg>
