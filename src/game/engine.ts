@@ -87,6 +87,7 @@ export class SledRushEngine {
   private snowPoints!: THREE.Points;
   private snowPositions!: Float32Array;
   private garageShowcase = false;
+  private resizeObserver: ResizeObserver | null = null;
   private currentWeather: WeatherId = 'crisp_snow';
   private lightningCooldown = 3.8;
   private lightningFlash = 0;
@@ -169,7 +170,7 @@ export class SledRushEngine {
       antialias: true,
       powerPreference: 'high-performance',
     });
-    this.renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 1.75));
+    this.renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
     this.renderer.shadowMap.enabled = true;
     this.renderer.shadowMap.type = THREE.PCFSoftShadowMap;
 
@@ -220,10 +221,10 @@ export class SledRushEngine {
   }
 
   public updateSave(save: SaveData): void {
-    const sledChanged = this.save?.equippedSled !== save.equippedSled;
-    const skinChanged = this.save?.equippedSkin !== save.equippedSkin;
     this.save = save;
-    if (sledChanged || skinChanged) {
+    const targetSled = this.previewSledId ?? save.equippedSled;
+    const targetSkin = this.previewSkinId ?? save.equippedSkin;
+    if (targetSled !== this.renderedSledId || targetSkin !== this.renderedSkinId) {
       this.rebuildRider();
     }
   }
@@ -238,6 +239,8 @@ export class SledRushEngine {
 
   private previewSledId: SledId | null = null;
   private previewSkinId: SkinId | null = null;
+  private renderedSledId: SledId | null = null;
+  private renderedSkinId: SkinId | null = null;
 
   private rebuildRider(): void {
     if (this.rider) {
@@ -247,8 +250,15 @@ export class SledRushEngine {
     const activeSkinId = this.previewSkinId ?? this.save.equippedSkin;
     const sled = SLEDS.find((s) => s.id === activeSledId) ?? SLEDS[0];
     const skin = SKINS.find((s) => s.id === activeSkinId) ?? SKINS[0];
+    this.renderedSledId = sled.id;
+    this.renderedSkinId = skin.id;
     this.rider = buildRiderRig(sled, skin);
     this.rider.root.position.set(this.riderX, this.riderY, this.riderZ);
+    if (this.garageShowcase) {
+      this.rider.root.rotation.set(0.08, this.elapsedTime * 1.15, 0);
+    } else {
+      this.rider.root.rotation.set(SLOPE_ANGLE, 0, 0);
+    }
     this.scene.add(this.rider.root);
   }
 
@@ -892,10 +902,10 @@ export class SledRushEngine {
         this.slingshotGroup.visible = false;
         this.rider.root.rotation.set(0.08, this.elapsedTime * 1.15, 0);
         this.camera.position.lerp(
-          new THREE.Vector3(0, this.riderY + 2.35, this.riderZ - 4.5),
+          new THREE.Vector3(0, this.riderY + 2.45, this.riderZ - 4.8),
           dt * 7,
         );
-        this.camera.lookAt(0, this.riderY + 0.35, this.riderZ + 0.3);
+        this.camera.lookAt(0, this.riderY - 0.55, this.riderZ + 0.3);
       } else {
         this.slingshotGroup.visible = true;
         this.rider.root.rotation.set(SLOPE_ANGLE, 0, 0);
@@ -1550,6 +1560,10 @@ export class SledRushEngine {
 
   private bindInputs(): void {
     window.addEventListener('resize', this.handleResize);
+    if (typeof ResizeObserver !== 'undefined') {
+      this.resizeObserver = new ResizeObserver(() => this.handleResize());
+      this.resizeObserver.observe(this.container);
+    }
     window.addEventListener('keydown', this.handleKeyDown);
     window.addEventListener('keyup', this.handleKeyUp);
 
@@ -1562,6 +1576,7 @@ export class SledRushEngine {
   private handleResize = (): void => {
     const w = this.container.clientWidth || 390;
     const h = this.container.clientHeight || 740;
+    this.renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
     this.renderer.setSize(w, h, false);
     this.camera.aspect = w / h;
     this.camera.updateProjectionMatrix();
@@ -1651,6 +1666,8 @@ export class SledRushEngine {
   public dispose(): void {
     this.disposed = true;
     cancelAnimationFrame(this.rafId);
+    this.resizeObserver?.disconnect();
+    this.resizeObserver = null;
     window.removeEventListener('resize', this.handleResize);
     window.removeEventListener('keydown', this.handleKeyDown);
     window.removeEventListener('keyup', this.handleKeyUp);

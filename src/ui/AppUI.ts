@@ -966,6 +966,7 @@ export class AppUI {
       this.save.ownedSleds = SLEDS.map((s) => s.id);
       this.save.ownedSkins = SKINS.map((sk) => sk.id);
       persistSave(this.save);
+      this.engine.updateSave(this.save);
       sound.playWin();
       this.render();
     });
@@ -1105,8 +1106,17 @@ export class AppUI {
       row.addEventListener('click', (e) => {
         if ((e.target as HTMLElement).closest('button[data-sled]')) return;
         const id = row.dataset.previewSled as SledId;
-        this.previewedSledId = id;
-        this.engine.previewSled(id);
+        if (this.save.ownedSleds.includes(id)) {
+          buyOrEquipSled(this.save, id);
+          this.previewedSledId = null;
+          this.engine.previewSled(null);
+          persistSave(this.save);
+          this.engine.updateSave(this.save);
+          sound.playCoin(2);
+        } else {
+          this.previewedSledId = id;
+          this.engine.previewSled(id);
+        }
         this.render();
       });
     });
@@ -1116,7 +1126,7 @@ export class AppUI {
         const id = btn.dataset.sled as SledId;
         const res = buyOrEquipSled(this.save, id);
         if (res !== 'insufficient') {
-          this.previewedSledId = id;
+          this.previewedSledId = null;
           this.engine.previewSled(null);
           sound.playCoin(2);
           persistSave(this.save);
@@ -1130,8 +1140,17 @@ export class AppUI {
       row.addEventListener('click', (e) => {
         if ((e.target as HTMLElement).closest('button[data-skin]')) return;
         const id = row.dataset.previewSkin as SkinId;
-        this.previewedSkinId = id;
-        this.engine.previewSkin(id);
+        if (this.save.ownedSkins.includes(id)) {
+          buyOrEquipSkin(this.save, id);
+          this.previewedSkinId = null;
+          this.engine.previewSkin(null);
+          persistSave(this.save);
+          this.engine.updateSave(this.save);
+          sound.playCoin(2);
+        } else {
+          this.previewedSkinId = id;
+          this.engine.previewSkin(id);
+        }
         this.render();
       });
     });
@@ -1141,7 +1160,7 @@ export class AppUI {
         const id = btn.dataset.skin as SkinId;
         const res = buyOrEquipSkin(this.save, id);
         if (res !== 'insufficient') {
-          this.previewedSkinId = id;
+          this.previewedSkinId = null;
           this.engine.previewSkin(null);
           sound.playCoin(2);
           persistSave(this.save);
