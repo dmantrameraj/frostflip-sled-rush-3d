@@ -331,7 +331,6 @@ body,
 }
 
 .boost-ring-btn {
-  margin-left: auto;
   position: relative;
   width: 62px;
   height: 62px;
@@ -345,6 +344,33 @@ body,
   place-items: center;
   padding: 0;
   transition: transform 0.1s ease, background 0.15s ease;
+}
+
+.jump-ring-btn {
+  position: relative;
+  width: 62px;
+  height: 62px;
+  border-radius: 50%;
+  border: 2.5px solid #0f172a;
+  background: #facc15;
+  box-shadow: 3px 3px 0 #0f172a;
+  color: #0f172a;
+  cursor: pointer;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 1px;
+  font-size: 9px;
+  font-weight: 950;
+  letter-spacing: 0.04em;
+  padding: 0;
+  transition: transform 0.08s ease;
+}
+
+.jump-ring-btn:active {
+  transform: translate(2px, 2px);
+  box-shadow: 0 0 0 #0f172a;
 }
 
 .boost-ring-btn.ready {

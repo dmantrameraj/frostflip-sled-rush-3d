@@ -126,6 +126,9 @@ export class SledRushEngine {
   private boostTimer = 0;
   private invincibleTimer = 0;
   private comboTimer = 0;
+  private coyoteTimer = 0;
+  private jumpBufferTimer = 0;
+  private jumpHoldActive = false;
   private cameraShake = 0;
   private avalancheZ = -28;
   private elapsedTime = 0;
@@ -134,9 +137,13 @@ export class SledRushEngine {
   private slingshotHolding = false;
   private slingshotDir = 1;
   private slingshotDragStartY: number | null = null;
+  private slingshotDragged = false;
+  private slingshotTargetPower = 0;
 
   // Input state
   private pointerDown = false;
+  private pointerDownX = 0;
+  private pointerDownAtMs = 0;
   private lastPointerX = 0;
   private keysDown = new Set<string>();
 
@@ -634,11 +641,16 @@ export class SledRushEngine {
     this.boostTimer = 0;
     this.invincibleTimer = 0;
     this.comboTimer = 0;
+    this.coyoteTimer = 0;
+    this.jumpBufferTimer = 0;
+    this.jumpHoldActive = false;
     this.cameraShake = 0;
     this.avalancheZ = -34;
     this.slingshotHolding = false;
     this.slingshotDir = 1;
     this.slingshotDragStartY = null;
+    this.slingshotDragged = false;
+    this.slingshotTargetPower = 0;
 
     this.rider.root.position.set(0, this.riderY, this.riderZ);
     this.rider.root.rotation.set(SLOPE_ANGLE, 0, 0);
@@ -723,6 +735,16 @@ export class SledRushEngine {
     }
   }
 
+  public triggerJump(held = true): void {
+    if (this.phase !== 'playing') return;
+    this.jumpBufferTimer = 0.13;
+    this.jumpHoldActive = held;
+  }
+
+  public releaseJumpHold(): void {
+    this.jumpHoldActive = false;
+  }
+
   public triggerBoost(): void {
     if (this.phase !== 'playing') return;
     if (this.boostTimer > 0 || this.telemetry.boostCharge < 35) return;
@@ -799,12 +821,16 @@ export class SledRushEngine {
   }
 
   private updateSlingshotRopes(): void {
-    const pullZ = this.phase === 'slingshot' ? -1.5 - (this.telemetry.slingshotPower / 100) * 2.8 : -1.5;
+    const power = this.telemetry.slingshotPower;
+    const pullZ = this.phase === 'slingshot' ? -1.5 - (power / 100) * 3.6 : -1.5;
     const pullGroundY = -pullZ * SLOPE_GRADE;
     if (this.phase === 'slingshot') {
       this.riderZ = pullZ;
       this.riderY = pullGroundY;
       this.rider.root.position.set(0, pullGroundY, pullZ);
+      const sweetColor = power >= 78 ? 0x4ade80 : 0x22d3ee;
+      (this.ropeLeft.material as THREE.MeshBasicMaterial).color.setHex(sweetColor);
+      (this.ropeRight.material as THREE.MeshBasicMaterial).color.setHex(sweetColor);
     }
 
     const targets: [THREE.Mesh, number][] = [
@@ -884,15 +910,19 @@ export class SledRushEngine {
     }
 
     if (this.phase === 'slingshot') {
-      if (this.slingshotHolding && this.slingshotDragStartY === null) {
-        this.telemetry.slingshotPower += this.slingshotDir * dt * 115;
-        if (this.telemetry.slingshotPower >= 100) {
-          this.telemetry.slingshotPower = 100;
-          this.slingshotDir = -1;
-        } else if (this.telemetry.slingshotPower <= 15) {
-          this.telemetry.slingshotPower = 15;
-          this.slingshotDir = 1;
+      if (this.slingshotHolding) {
+        if (!this.slingshotDragged) {
+          this.slingshotTargetPower += this.slingshotDir * dt * 68;
+          if (this.slingshotTargetPower >= 100) {
+            this.slingshotTargetPower = 100;
+            this.slingshotDir = -1;
+          } else if (this.slingshotTargetPower <= 15) {
+            this.slingshotTargetPower = 15;
+            this.slingshotDir = 1;
+          }
         }
+        this.telemetry.slingshotPower +=
+          (this.slingshotTargetPower - this.telemetry.slingshotPower) * Math.min(1, dt * 16);
       }
       this.updateSlingshotRopes();
       this.camera.position.lerp(
@@ -986,23 +1016,47 @@ export class SledRushEngine {
 
     this.riderZ += this.speedZ * dt;
 
-    // Vertical gravity & sloped / half-pipe ground elevation
+    // Vertical gravity & sloped / half-pipe ground elevation + Mario jump buffer
     const groundY = this.getGroundY(this.riderZ, this.riderX);
     const slopeVelY = -this.speedZ * SLOPE_GRADE;
-    const airborne = this.riderY > groundY + 0.14 || this.velY > slopeVelY + 0.5;
+    let airborne = this.riderY > groundY + 0.14 || this.velY > slopeVelY + 0.5;
+
+    if (!airborne) {
+      this.coyoteTimer = 0.12;
+    } else {
+      this.coyoteTimer = Math.max(0, this.coyoteTimer - dt);
+    }
+
+    if (this.jumpBufferTimer > 0) {
+      this.jumpBufferTimer = Math.max(0, this.jumpBufferTimer - dt);
+      if (this.coyoteTimer > 0) {
+        this.velY = slopeVelY + 11.4;
+        this.riderY += 0.18;
+        this.coyoteTimer = 0;
+        this.jumpBufferTimer = 0;
+        airborne = true;
+        sound.playJump();
+        triggerHaptic(14);
+        this.spawnParticles(this.riderX, this.riderY, this.riderZ, 8, 0xffffff, 2.6);
+      }
+    }
 
     if (airborne) {
-      this.velY -= 25 * dt;
+      const holdingJump =
+        this.jumpHoldActive ||
+        this.keysDown.has('Space') ||
+        this.keysDown.has('ArrowUp') ||
+        this.keysDown.has('KeyW');
+      const gravity = this.velY > slopeVelY && !holdingJump ? 38 : 24;
+      this.velY -= gravity * dt;
       this.riderY += this.velY * dt;
       this.telemetry.airTimeTotal += dt;
       this.telemetry.currentAirTime += dt;
 
-      // Tuck & Flip when holding space/up/pointer while airborne!
+      // Tuck & Flip only when sufficiently high above the slope so low Mario hops stay upright!
       const wantFlip =
-        this.pointerDown ||
-        this.keysDown.has('Space') ||
-        this.keysDown.has('ArrowUp') ||
-        this.keysDown.has('KeyW');
+        this.riderY - groundY > 1.35 &&
+        (this.pointerDown || holdingJump);
 
       if (wantFlip) {
         const flipSpeed = 9.2;
@@ -1518,6 +1572,13 @@ export class SledRushEngine {
     if (this.phase === 'slingshot' && (e.code === 'Space' || e.code === 'ArrowDown' || e.code === 'KeyS')) {
       e.preventDefault();
       this.slingshotHolding = true;
+    } else if (
+      this.phase === 'playing' &&
+      (e.code === 'Space' || e.code === 'ArrowUp' || e.code === 'KeyW') &&
+      !e.repeat
+    ) {
+      e.preventDefault();
+      this.triggerJump(true);
     } else if (this.phase === 'playing' && (e.code === 'ShiftLeft' || e.code === 'ShiftRight' || e.code === 'KeyE')) {
       this.triggerBoost();
     } else if (e.code === 'Escape' || e.code === 'KeyP') {
@@ -1531,15 +1592,21 @@ export class SledRushEngine {
     if (this.phase === 'slingshot' && (e.code === 'Space' || e.code === 'ArrowDown' || e.code === 'KeyS')) {
       this.slingshotHolding = false;
       this.releaseSlingshot();
+    } else if (e.code === 'Space' || e.code === 'ArrowUp' || e.code === 'KeyW') {
+      this.releaseJumpHold();
     }
   };
 
   private handlePointerDown = (e: PointerEvent): void => {
     this.pointerDown = true;
+    this.pointerDownX = e.clientX;
+    this.pointerDownAtMs = performance.now();
     this.lastPointerX = e.clientX;
     if (this.phase === 'slingshot') {
       this.slingshotHolding = true;
       this.slingshotDragStartY = e.clientY;
+      this.slingshotDragged = false;
+      this.slingshotTargetPower = 18;
     }
   };
 
@@ -1547,10 +1614,9 @@ export class SledRushEngine {
     if (!this.pointerDown) return;
     if (this.phase === 'slingshot' && this.slingshotDragStartY !== null) {
       const dragDown = Math.max(0, e.clientY - this.slingshotDragStartY);
-      if (dragDown > 8) {
-        this.telemetry.slingshotPower = Math.min(100, Math.round((dragDown / 130) * 100));
-      } else {
-        this.slingshotDragStartY = null;
+      if (dragDown > 5 || this.slingshotDragged) {
+        this.slingshotDragged = true;
+        this.slingshotTargetPower = Math.min(100, (dragDown / 175) * 100);
       }
       return;
     }
@@ -1564,13 +1630,21 @@ export class SledRushEngine {
     }
   };
 
-  private handlePointerUp = (): void => {
+  private handlePointerUp = (e: PointerEvent): void => {
     if (!this.pointerDown) return;
     this.pointerDown = false;
     if (this.phase === 'slingshot' && this.slingshotHolding) {
       this.slingshotHolding = false;
       this.slingshotDragStartY = null;
+      this.slingshotDragged = false;
       this.releaseSlingshot();
+    } else if (this.phase === 'playing') {
+      const elapsed = performance.now() - this.pointerDownAtMs;
+      const movedX = Math.abs(e.clientX - this.pointerDownX);
+      if (elapsed < 185 && movedX < 10) {
+        this.triggerJump(false);
+      }
+      this.releaseJumpHold();
     }
   };
 

@@ -385,7 +385,11 @@ export class AppUI {
         ${
           this.phase === 'playing'
             ? `
-            <div class="control-hint-pill">Drag / A-D • Hold Air to Flip</div>
+            <button class="jump-ring-btn" id="jump-btn" title="Jump (Tap / Space)">
+              ${ICONS.jump}
+              <span>JUMP</span>
+            </button>
+            <div class="control-hint-pill">Drag • Tap Jump</div>
             <button class="boost-ring-btn ${pct >= 35 ? 'ready' : ''}" id="boost-btn" title="Rocket Boost (Shift)">
               <svg class="boost-ring-svg" viewBox="0 0 66 66">
                 <circle cx="33" cy="33" r="28" fill="none" stroke="rgba(15,23,42,0.18)" stroke-width="4.5"/>
@@ -394,7 +398,7 @@ export class AppUI {
               ${ICONS.rocket}
             </button>
             `
-            : `<div class="control-hint-pill">Drag / A-D to Steer • Hold Air to Flip</div>`
+            : `<div class="control-hint-pill">Pull Down Smoothly &amp; Release</div>`
         }
       </div>
     `;
@@ -898,6 +902,18 @@ export class AppUI {
 
     this.root.querySelector('#boost-btn')?.addEventListener('click', () => {
       this.engine.triggerBoost();
+    });
+
+    const jumpBtn = this.root.querySelector('#jump-btn');
+    jumpBtn?.addEventListener('pointerdown', (e) => {
+      e.stopPropagation();
+      this.engine.triggerJump(true);
+    });
+    jumpBtn?.addEventListener('pointerup', () => {
+      this.engine.releaseJumpHold();
+    });
+    jumpBtn?.addEventListener('pointercancel', () => {
+      this.engine.releaseJumpHold();
     });
 
     this.root.querySelector('#mode-level')?.addEventListener('click', () => {

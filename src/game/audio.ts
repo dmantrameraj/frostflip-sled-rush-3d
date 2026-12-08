@@ -59,6 +59,10 @@ class SoundSynth {
     this.tone(240, 620, 0.22, 'sawtooth', 0.09);
   }
 
+  public playJump(): void {
+    this.tone(310, 720, 0.14, 'sine', 0.14);
+  }
+
   public playFlip(): void {
     this.tone(420, 880, 0.16, 'triangle', 0.13);
   }
