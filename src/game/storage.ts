@@ -7,6 +7,7 @@ import {
   UPGRADE_META,
   getUpgradeCost,
 } from './config';
+import { generateReferralCode } from './referrals';
 import type {
   QuestDef,
   RunTelemetry,
@@ -49,6 +50,10 @@ export function createDefaultSave(dateStr = todayKey()): SaveData {
     muted: false,
     notificationsEnabled: false,
     notificationsPrompted: false,
+    referralCode: generateReferralCode(),
+    referredByCode: undefined,
+    referralCount: 0,
+    claimedReferralTiers: [],
     lastGiftDayIndex: 0,
     lastGiftClaimDate: '',
     questsDate: dateStr,
@@ -83,6 +88,9 @@ export function normalizeSave(raw: Partial<SaveData> | null | undefined, dateStr
     ownedSleds: Array.isArray(raw.ownedSleds) && raw.ownedSleds.length ? raw.ownedSleds : base.ownedSleds,
     ownedSkins: filteredSkins.length ? filteredSkins : base.ownedSkins,
     equippedSkin: safeEquippedSkin,
+    referralCode: raw.referralCode || base.referralCode,
+    referralCount: typeof raw.referralCount === 'number' ? raw.referralCount : 0,
+    claimedReferralTiers: Array.isArray(raw.claimedReferralTiers) ? raw.claimedReferralTiers : [],
     quests: Array.isArray(raw.quests) && raw.quests.length ? raw.quests : base.quests,
   };
 

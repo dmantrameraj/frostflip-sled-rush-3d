@@ -129,8 +129,9 @@ export function generateTrackChunk(params: {
   const safeMaxX = TRACK_HALF_WIDTH - 1.3;
   const hazards = getBiomeHazards(params.biome);
 
+  const isHardTier = params.density >= 1.45;
   while (z < params.endZ - 20) {
-    const step = rng.range(13, 21) / Math.max(0.65, Math.min(1.45, params.density));
+    const step = rng.range(13, 21) / Math.max(0.65, Math.min(1.85, params.density));
     const roll = rng.next();
 
     if (roll < 0.22) {
@@ -242,14 +243,20 @@ export function generateTrackChunk(params: {
         x: 0,
         y: 0,
         ...dims,
-        movingSpeedX: rng.range(4.2, 6.2),
+        movingSpeedX: isHardTier ? rng.range(5.5, 7.6) : rng.range(4.2, 6.2),
         movingRangeX: TRACK_HALF_WIDTH - 1.5,
         phaseOffset: rng.range(0, Math.PI * 2),
       });
     } else {
       const openLaneX = rng.range(-safeMaxX + 1.5, safeMaxX - 1.5);
-      // Place 1 or 2 obstacles outside the guaranteed open lane
-      const count = rng.next() < 0.55 * params.density ? 2 : 1;
+      // Place 1 to 3 obstacles outside the guaranteed open lane (3 on hard phases 9-12)
+      const count = isHardTier
+        ? rng.next() < 0.55
+          ? 3
+          : 2
+        : rng.next() < 0.55 * params.density
+          ? 2
+          : 1;
       for (let i = 0; i < count; i++) {
         let ox = rng.range(-safeMaxX, safeMaxX);
         if (Math.abs(ox - openLaneX) < 3.2) {
@@ -257,16 +264,21 @@ export function generateTrackChunk(params: {
         }
         const chosenKind = i === 1 && rng.next() < 0.45 ? 'snowman' : kind;
         const chosenDims = HAZARD_DIMENSIONS[chosenKind];
-        const isMovingCar = chosenKind === 'car' && rng.next() < 0.45;
+        const isMovingCar =
+          chosenKind === 'car' && rng.next() < (isHardTier ? 0.72 : 0.45);
         items.push({
           id: nextId++,
           kind: chosenKind,
-          z: z + i * 2.4,
+          z: z + i * 2.2,
           x: ox,
           y: 0,
           ...chosenDims,
-          movingSpeedX: isMovingCar ? rng.range(2.2, 3.6) : undefined,
-          movingRangeX: isMovingCar ? 2.4 : undefined,
+          movingSpeedX: isMovingCar
+            ? isHardTier
+              ? rng.range(3.2, 4.8)
+              : rng.range(2.2, 3.6)
+            : undefined,
+          movingRangeX: isMovingCar ? 2.6 : undefined,
           phaseOffset: isMovingCar ? rng.range(0, Math.PI * 2) : undefined,
         });
       }

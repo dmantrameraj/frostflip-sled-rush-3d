@@ -4,6 +4,11 @@ import { sampleGhostPosition } from './ghost';
 import { monetization } from './monetization';
 import { buildReminderPayloads } from './notifications';
 import {
+  claimReferralTier,
+  generateReferralCode,
+  redeemReferralCode,
+} from './referrals';
+import {
   applyRunToSave,
   buyOrEquipSled,
   claimDailyGift,
@@ -36,16 +41,19 @@ describe('trackGenerator & levels', () => {
     expect(chunk.items.some((i) => i.kind === 'ring' || i.kind === 'rail')).toBe(true);
   });
 
-  it('has 8 progressively longer stages across biomes with unique weather profiles', () => {
-    expect(LEVELS.length).toBe(8);
+  it('has 12 progressively longer stages across biomes with unique weather profiles and hard phases 9-12', () => {
+    expect(LEVELS.length).toBe(12);
     const weathers = new Set(LEVELS.map((l) => l.weather));
-    expect(weathers.size).toBe(8);
+    expect(weathers.size).toBe(12);
     for (const lvl of LEVELS) {
       expect(WEATHER_PROFILES[lvl.weather]).toBeDefined();
     }
     for (let i = 1; i < LEVELS.length; i++) {
       expect(LEVELS[i].lengthMeters).toBeGreaterThan(LEVELS[i - 1].lengthMeters);
+      expect(LEVELS[i].hazardDensity).toBeGreaterThan(LEVELS[i - 1].hazardDensity);
+      expect(LEVELS[i].maxSpeed).toBeGreaterThan(LEVELS[i - 1].maxSpeed);
     }
+    expect(LEVELS[8].hazardDensity).toBeGreaterThanOrEqual(1.45);
   });
 
   it('rotates biomes in endless mode', () => {
@@ -157,5 +165,48 @@ describe('progression & economy', () => {
     expect(payloads[1].id).toBe(102);
     expect(payloads[1].triggerAt.getTime()).toBe(now + 48 * 60 * 60 * 1000);
     expect(payloads[1].body).toContain('Twin-Rocket Wing');
+  });
+
+  it('redeems a friend referral code once and rejects invalid, duplicate, or self codes', () => {
+    const save = createDefaultSave('2026-12-08');
+    expect(save.referralCode).toMatch(/^FROST-[A-Z0-9]{4}$/);
+    expect(generateReferralCode()).toMatch(/^FROST-[A-Z0-9]{4}$/);
+
+    const badFormat = redeemReferralCode(save, 'BAD');
+    expect(badFormat.ok).toBe(false);
+
+    const selfCode = redeemReferralCode(save, save.referralCode);
+    expect(selfCode.ok).toBe(false);
+
+    const startCoins = save.coins;
+    const startGems = save.gems;
+    const okRes = redeemReferralCode(save, 'frost-7k2m');
+    expect(okRes).toEqual({ ok: true, coins: 250, gems: 5 });
+    expect(save.referredByCode).toBe('FROST-7K2M');
+    expect(save.coins).toBe(startCoins + 250);
+    expect(save.gems).toBe(startGems + 5);
+
+    const dupRes = redeemReferralCode(save, 'FROST-9P4R');
+    expect(dupRes.ok).toBe(false);
+  });
+
+  it('unlocks Frost Ninja at 3 friends and Twin-Rocket Wing sled at 5 friends', () => {
+    const save = createDefaultSave('2026-12-08');
+    expect(claimReferralTier(save, 1)).toBeNull();
+
+    save.referralCount = 3;
+    const t1 = claimReferralTier(save, 1);
+    expect(t1?.rewardCoins).toBe(300);
+    expect(claimReferralTier(save, 1)).toBeNull();
+
+    const t3 = claimReferralTier(save, 3);
+    expect(t3?.unlockSkinId).toBe('ninja');
+    expect(save.ownedSkins).toContain('ninja');
+    expect(claimReferralTier(save, 5)).toBeNull();
+
+    save.referralCount = 5;
+    const t5 = claimReferralTier(save, 5);
+    expect(t5?.unlockSledId).toBe('wing_rocket');
+    expect(save.ownedSleds).toContain('wing_rocket');
   });
 });

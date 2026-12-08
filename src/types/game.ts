@@ -8,7 +8,11 @@ export type WeatherId =
   | 'dust_squall'
   | 'neon_storm'
   | 'blizzard_whiteout'
-  | 'supercell';
+  | 'supercell'
+  | 'cryo_gale'
+  | 'midnight_blackout'
+  | 'polar_vortex'
+  | 'magma_eclipse';
 
 export type GameMode = 'level' | 'endless';
 
@@ -145,6 +149,10 @@ export interface SaveData {
   muted: boolean;
   notificationsEnabled: boolean;
   notificationsPrompted: boolean;
+  referralCode: string;
+  referredByCode?: string;
+  referralCount: number;
+  claimedReferralTiers: number[];
   lastGiftDayIndex: number;
   lastGiftClaimDate: string; // YYYY-MM-DD
   questsDate: string;

@@ -14,6 +14,12 @@ import { sound } from '../game/audio';
 import { monetization } from '../game/monetization';
 import { notifications, type ReminderPayload } from '../game/notifications';
 import {
+  REFERRAL_TIERS,
+  claimReferralTier,
+  redeemReferralCode,
+  shareInvite,
+} from '../game/referrals';
+import {
   applyRunToSave,
   buyOrEquipSkin,
   buyOrEquipSled,
@@ -37,7 +43,7 @@ import type {
 } from '../types/game';
 import { ICONS } from './icons';
 
-type ActiveModal = 'none' | 'garage' | 'quests' | 'shop' | 'stats' | 'ad_preview';
+type ActiveModal = 'none' | 'garage' | 'quests' | 'shop' | 'refer' | 'stats' | 'ad_preview';
 
 export class AppUI {
   private root: HTMLElement;
@@ -69,6 +75,8 @@ export class AppUI {
   private intermissionNotice = '';
   private notifPreview: ReminderPayload | null = null;
   private notifPreviewTimer: number | null = null;
+  private referralStatusMsg = '';
+  private referralStatusOk = true;
 
   constructor(root: HTMLElement, engine: SledRushEngine, save: SaveData) {
     this.root = root;
@@ -223,6 +231,11 @@ export class AppUI {
       const def = DAILY_QUEST_POOL.find((d) => d.id === q.id);
       return def && !q.claimed && q.progress >= def.target;
     });
+    const hasClaimableReferral = REFERRAL_TIERS.some(
+      (t) =>
+        this.save.referralCount >= t.target &&
+        !this.save.claimedReferralTiers.includes(t.target),
+    );
 
     const nextLockedSled = SLEDS.find((s) => !this.save.ownedSleds.includes(s.id));
     const sledUnlockReady = nextLockedSled ? this.save.coins >= nextLockedSled.costCoins : false;
@@ -257,13 +270,14 @@ export class AppUI {
                       const unlocked = lvl.id <= this.save.unlockedLevels;
                       const stars = this.save.levelStars[lvl.id] ?? 0;
                       const starStr = '★'.repeat(stars) + '☆'.repeat(3 - stars);
+                      const isHard = lvl.id > 8;
                       return `
                         <button
-                          class="level-chip ${this.selectedLevel === lvl.id ? 'selected' : ''} ${unlocked ? '' : 'locked'}"
+                          class="level-chip ${this.selectedLevel === lvl.id ? 'selected' : ''} ${unlocked ? '' : 'locked'} ${isHard ? 'hard-phase' : ''}"
                           data-level="${lvl.id}"
                           ${unlocked ? '' : 'disabled'}
                         >
-                          <div>Lv ${lvl.id}</div>
+                          <div>Lv ${lvl.id}${isHard ? ' <span class="hard-tag">HARD</span>' : ''}</div>
                           <div style="font-size:10px;color:#0284c7">${BIOME_VISUALS[lvl.biome].label.split(' ')[0]}</div>
                           <div style="color:#b45309;font-size:11px;display:flex;justify-content:center;align-items:center;gap:2px">${unlocked ? starStr : ICONS.lock}</div>
                         </button>
@@ -325,6 +339,10 @@ export class AppUI {
                 <button class="dock-btn" id="open-quests">
                   ${ICONS.gift} Quests
                   ${hasGift || hasClaimableQuest ? '<span class="dock-dot"></span>' : ''}
+                </button>
+                <button class="dock-btn" id="open-refer">
+                  ${ICONS.share} Refer
+                  ${hasClaimableReferral ? '<span class="dock-dot"></span>' : ''}
                 </button>
                 <button class="dock-btn" id="open-shop">${ICONS.store} Store</button>
               </div>
@@ -683,6 +701,68 @@ export class AppUI {
       `;
     }
 
+    if (this.modal === 'refer') {
+      return `
+        <div class="modal-backdrop">
+          <div class="modal-card">
+            <div class="modal-head">
+              <h2 class="modal-title">${ICONS.share} Refer &amp; Earn</h2>
+              <button class="small-btn" id="close-modal">Done</button>
+            </div>
+            <div class="row-item" style="background:#ecfeff">
+              <div class="row-info" style="flex:1">
+                <strong>Your Invite Code (${this.save.referralCount} Friends Joined)</strong>
+                <span>Friends get +250 Coins &amp; +5 Gems on signup; you unlock coins, Frost Ninja &amp; Twin-Rocket Wing!</span>
+                <div class="refer-code-pill">${this.save.referralCode}</div>
+              </div>
+              <button class="small-btn gold" id="btn-share-invite">${ICONS.share} Share</button>
+            </div>
+            <div class="row-item" style="flex-direction:column;align-items:stretch">
+              <div class="row-info">
+                <strong>Redeem Friend&apos;s Invite Code</strong>
+                ${
+                  this.save.referredByCode
+                    ? `<span style="color:#15803d;font-weight:800">Redeemed ${this.save.referredByCode} (+250 Coins &amp; +5 Gems)</span>`
+                    : `<span>Have a friend&apos;s FROST code? Enter it once for +250 ${ICONS.coin} &amp; +5 ${ICONS.gem}</span>`
+                }
+              </div>
+              ${
+                !this.save.referredByCode
+                  ? `
+                  <div class="refer-input-row">
+                    <input class="refer-input" id="input-referral-code" type="text" placeholder="FROST-XXXX" maxlength="14" autocomplete="off" />
+                    <button class="small-btn gold" id="btn-redeem-code">Redeem</button>
+                  </div>
+                  `
+                  : ''
+              }
+              ${
+                this.referralStatusMsg
+                  ? `<div style="font-size:11px;font-weight:800;margin-top:4px;color:${this.referralStatusOk ? '#15803d' : '#dc2626'}">${this.referralStatusMsg}</div>`
+                  : ''
+              }
+            </div>
+            ${REFERRAL_TIERS.map((tier) => {
+              const claimed = this.save.claimedReferralTiers.includes(tier.target);
+              const ready = !claimed && this.save.referralCount >= tier.target;
+              const progress = Math.min(this.save.referralCount, tier.target);
+              return `
+                <div class="row-item">
+                  <div class="row-info" style="flex:1">
+                    <strong>${tier.title} (${progress}/${tier.target})</strong>
+                    <span>${tier.bonusLabel}</span>
+                  </div>
+                  <button class="small-btn ${ready ? 'gold' : ''}" data-refer-tier="${tier.target}" ${ready ? '' : 'disabled'}>
+                    ${claimed ? 'Claimed' : ready ? 'Claim' : 'Locked'}
+                  </button>
+                </div>
+              `;
+            }).join('')}
+          </div>
+        </div>
+      `;
+    }
+
     if (this.modal === 'stats') {
       const stats = analytics.getSummary();
       const winPct =
@@ -710,10 +790,11 @@ export class AppUI {
             <div class="row-item" style="background:#fefce8">
               <div class="row-info">
                 <strong>Playtest Sandbox</strong>
-                <span>Grant coins or unlock all 8 stages, 4 sleds &amp; 4 skins</span>
+                <span>Grant coins, test +1 referral join (Friends: ${this.save.referralCount}), or unlock all goodies</span>
               </div>
               <div style="display:flex;gap:6px;flex-wrap:wrap;justify-content:flex-end">
                 <button class="small-btn gold" id="btn-qa-coins">+1000 ${ICONS.coin}</button>
+                <button class="small-btn" id="btn-qa-referral">+1 Friend (QA)</button>
                 <button class="small-btn" id="btn-qa-unlock">Unlock All</button>
               </div>
             </div>
@@ -873,6 +954,13 @@ export class AppUI {
       this.render();
     });
 
+    this.root.querySelector('#btn-qa-referral')?.addEventListener('click', () => {
+      this.save.referralCount += 1;
+      persistSave(this.save);
+      sound.playCoin(3);
+      this.render();
+    });
+
     this.root.querySelector('#btn-qa-unlock')?.addEventListener('click', () => {
       this.save.unlockedLevels = LEVELS.length;
       this.save.ownedSleds = SLEDS.map((s) => s.id);
@@ -974,12 +1062,18 @@ export class AppUI {
       this.modal = 'quests';
       this.render();
     });
+    this.root.querySelector('#open-refer')?.addEventListener('click', () => {
+      this.modal = 'refer';
+      this.referralStatusMsg = '';
+      this.render();
+    });
     this.root.querySelector('#open-shop')?.addEventListener('click', () => {
       this.modal = 'shop';
       this.render();
     });
     this.root.querySelector('#close-modal')?.addEventListener('click', () => {
       this.modal = 'none';
+      this.referralStatusMsg = '';
       this.previewedSledId = null;
       this.previewedSkinId = null;
       this.engine.setGarageShowcase(false);
@@ -1073,6 +1167,57 @@ export class AppUI {
         if (claimQuest(this.save, id)) {
           sound.playWin();
           persistSave(this.save);
+          this.render();
+        }
+      });
+    });
+
+    // Refer & Earn actions
+    this.root.querySelector('#btn-share-invite')?.addEventListener('click', async () => {
+      const outcome = await shareInvite(this.save);
+      sound.playCoin(1);
+      this.referralStatusOk = true;
+      if (outcome === 'shared') {
+        this.referralStatusMsg = 'Invite link shared! Rewards unlock as friends join.';
+      } else if (outcome === 'copied') {
+        this.referralStatusMsg = 'Invite link & code copied to clipboard!';
+      } else {
+        this.referralStatusMsg = `Share code ${this.save.referralCode} with friends to earn rewards!`;
+      }
+      this.render();
+    });
+
+    const referInput = this.root.querySelector<HTMLInputElement>('#input-referral-code');
+    referInput?.addEventListener('keydown', (e) => {
+      e.stopPropagation();
+    });
+
+    this.root.querySelector('#btn-redeem-code')?.addEventListener('click', () => {
+      const raw = referInput?.value ?? '';
+      const res = redeemReferralCode(this.save, raw);
+      if (res.ok) {
+        sound.playWin();
+        persistSave(this.save);
+        this.engine.updateSave(this.save);
+        this.referralStatusOk = true;
+        this.referralStatusMsg = `Welcome bonus! +${res.coins} Coins & +${res.gems} Gems`;
+      } else {
+        this.referralStatusOk = false;
+        this.referralStatusMsg = res.reason;
+      }
+      this.render();
+    });
+
+    this.root.querySelectorAll<HTMLElement>('[data-refer-tier]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const target = Number(btn.dataset.referTier);
+        const claimed = claimReferralTier(this.save, target);
+        if (claimed) {
+          sound.playWin();
+          persistSave(this.save);
+          this.engine.updateSave(this.save);
+          this.referralStatusOk = true;
+          this.referralStatusMsg = `Claimed ${claimed.bonusLabel}!`;
           this.render();
         }
       });
