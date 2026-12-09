@@ -20,6 +20,10 @@ import {
   shareInvite,
 } from '../game/referrals';
 import {
+  getSlingshotArcPoint,
+  getSlingshotSweetSpotMin,
+} from '../game/weatherRpm';
+import {
   applyRunToSave,
   buyOrEquipSkin,
   buyOrEquipSled,
@@ -154,6 +158,7 @@ export class AppUI {
     const boostRing = this.root.querySelector<SVGCircleElement>('#boost-ring-arc');
     const slingPct = this.root.querySelector<HTMLElement>('#slingshot-pct');
     const slingArc = this.root.querySelector<SVGPathElement>('#slingshot-arc-fg');
+    const slingKnob = this.root.querySelector<SVGCircleElement>('#slingshot-knob');
 
     if (distEl) {
       distEl.textContent = `${this.telemetry.distanceMeters}m`;
@@ -187,9 +192,17 @@ export class AppUI {
       slingPct.textContent = `${Math.round(this.telemetry.slingshotPower)}%`;
     }
     if (slingArc) {
-      const totalLen = 157;
-      const offset = totalLen - (totalLen * Math.min(100, this.telemetry.slingshotPower)) / 100;
-      slingArc.style.strokeDashoffset = `${offset}`;
+      const p = Math.min(100, Math.max(0, this.telemetry.slingshotPower));
+      const sweetMin = getSlingshotSweetSpotMin(this.save.upgrades.slingshot);
+      slingArc.style.strokeDashoffset = `${100 - p}`;
+      slingArc.style.opacity = p < 0.5 ? '0' : '1';
+      slingArc.style.stroke = p >= sweetMin ? '#facc15' : '#22d3ee';
+      if (slingKnob) {
+        const pt = getSlingshotArcPoint(p);
+        slingKnob.setAttribute('cx', pt.x.toFixed(1));
+        slingKnob.setAttribute('cy', pt.y.toFixed(1));
+        slingKnob.style.fill = p >= sweetMin ? '#facc15' : '#22d3ee';
+      }
     }
   }
 
@@ -384,17 +397,25 @@ export class AppUI {
 
         ${
           this.phase === 'slingshot'
-            ? `
+            ? (() => {
+                const power = Math.min(100, Math.max(0, this.telemetry.slingshotPower));
+                const sweetMin = getSlingshotSweetSpotMin(this.save.upgrades.slingshot);
+                const greenStart = getSlingshotArcPoint(sweetMin);
+                const knob = getSlingshotArcPoint(power);
+                const activeColor = power >= sweetMin ? '#facc15' : '#22d3ee';
+                return `
             <div class="slingshot-arc-wrap">
-              <svg width="160" height="86" viewBox="0 0 160 86">
-                <path d="M 15 76 A 65 65 0 0 1 145 76" fill="none" stroke="rgba(15,23,42,0.45)" stroke-width="12" stroke-linecap="round"/>
-                <path d="M 118 27 A 65 65 0 0 1 145 76" fill="none" stroke="#4ade80" stroke-width="12" stroke-linecap="round"/>
-                <path id="slingshot-arc-fg" d="M 15 76 A 65 65 0 0 1 145 76" fill="none" stroke="#22d3ee" stroke-width="10" stroke-linecap="round" stroke-dasharray="157" stroke-dashoffset="157"/>
+              <svg width="160" height="90" viewBox="0 0 160 90">
+                <path d="M 15 76 A 65 65 0 0 1 145 76" pathLength="100" fill="none" stroke="rgba(15,23,42,0.45)" stroke-width="12" stroke-linecap="round"/>
+                <path d="M ${greenStart.x.toFixed(1)} ${greenStart.y.toFixed(1)} A 65 65 0 0 1 145 76" fill="none" stroke="#4ade80" stroke-width="12" stroke-linecap="round"/>
+                <path id="slingshot-arc-fg" d="M 15 76 A 65 65 0 0 1 145 76" pathLength="100" fill="none" stroke="${activeColor}" stroke-width="10" stroke-linecap="round" stroke-dasharray="100" stroke-dashoffset="${100 - power}" style="opacity:${power < 0.5 ? 0 : 1}"/>
+                <circle id="slingshot-knob" cx="${knob.x.toFixed(1)}" cy="${knob.y.toFixed(1)}" r="7" fill="${activeColor}" stroke="#0f172a" stroke-width="2.5"/>
               </svg>
-              <div class="slingshot-pct" id="slingshot-pct">${Math.round(this.telemetry.slingshotPower)}%</div>
+              <div class="slingshot-pct" id="slingshot-pct">${Math.round(power)}%</div>
               <div class="slingshot-hint">DRAG / HOLD &amp; RELEASE IN GREEN</div>
             </div>
-            `
+            `;
+              })()
             : ''
         }
       </div>
@@ -1022,7 +1043,7 @@ export class AppUI {
           this.selectedLevel = id;
           const lvl = LEVELS.find((l) => l.id === id);
           if (lvl) {
-            this.engine.previewStageEnvironment(lvl.biome, lvl.weather);
+            this.engine.previewStageEnvironment(lvl.biome, lvl.weather, lvl.scenery);
           }
           this.render();
         }

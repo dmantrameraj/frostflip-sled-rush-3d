@@ -610,3 +610,138 @@ export function buildFinishArch(width: number): THREE.Group {
   }
   return arch;
 }
+
+export type SceneryAnimalKind = 'deer' | 'fox' | 'rabbit' | 'penguin';
+
+/** Build a cute low-poly wildlife animal to populate forest and riverside banks. */
+export function buildSceneryAnimal(kind: SceneryAnimalKind): THREE.Group {
+  const g = new THREE.Group();
+
+  if (kind === 'deer') {
+    const body = new THREE.Mesh(new THREE.BoxGeometry(0.65, 0.52, 1.15), stdMat(0x92400e, 0.7));
+    body.position.set(0, 0.72, 0);
+    body.castShadow = true;
+    const neck = new THREE.Mesh(new THREE.BoxGeometry(0.28, 0.55, 0.3), stdMat(0x78350f, 0.7));
+    neck.position.set(0, 1.12, 0.4);
+    neck.rotation.x = 0.25;
+    const head = new THREE.Mesh(new THREE.BoxGeometry(0.32, 0.28, 0.44), stdMat(0x92400e, 0.65));
+    head.position.set(0, 1.38, 0.56);
+    const tail = new THREE.Mesh(new THREE.SphereGeometry(0.12, 6, 6), stdMat(0xf8fafc, 0.8));
+    tail.position.set(0, 0.85, -0.6);
+    g.add(body, neck, head, tail);
+    for (const sx of [-0.2, 0.2]) {
+      for (const sz of [-0.38, 0.38]) {
+        const leg = new THREE.Mesh(new THREE.BoxGeometry(0.12, 0.52, 0.12), stdMat(0x78350f, 0.75));
+        leg.position.set(sx, 0.26, sz);
+        g.add(leg);
+      }
+      const antler = new THREE.Mesh(new THREE.ConeGeometry(0.06, 0.42, 4), stdMat(0xfde68a, 0.5));
+      antler.position.set(sx * 0.6, 1.68, 0.48);
+      antler.rotation.z = -sx * 0.9;
+      g.add(antler);
+    }
+  } else if (kind === 'fox') {
+    const body = new THREE.Mesh(new THREE.BoxGeometry(0.45, 0.38, 0.82), stdMat(0xf97316, 0.65));
+    body.position.set(0, 0.42, 0);
+    const chest = new THREE.Mesh(new THREE.SphereGeometry(0.22, 8, 6), stdMat(0xfefce8, 0.7));
+    chest.position.set(0, 0.44, 0.36);
+    const head = new THREE.Mesh(new THREE.ConeGeometry(0.24, 0.44, 6), stdMat(0xf97316, 0.6));
+    head.rotation.x = Math.PI / 2;
+    head.position.set(0, 0.66, 0.48);
+    const tail = new THREE.Mesh(new THREE.ConeGeometry(0.16, 0.58, 6), stdMat(0xea580c, 0.7));
+    tail.rotation.x = -Math.PI / 2.6;
+    tail.position.set(0, 0.48, -0.58);
+    g.add(body, chest, head, tail);
+    for (const sx of [-0.12, 0.12]) {
+      const ear = new THREE.Mesh(new THREE.ConeGeometry(0.08, 0.2, 4), stdMat(0x0f172a, 0.6));
+      ear.position.set(sx, 0.88, 0.38);
+      g.add(ear);
+    }
+  } else if (kind === 'rabbit') {
+    const body = new THREE.Mesh(new THREE.SphereGeometry(0.32, 8, 8), stdMat(0xf8fafc, 0.75));
+    body.scale.set(0.95, 1.05, 1.2);
+    body.position.set(0, 0.32, 0);
+    const head = new THREE.Mesh(new THREE.SphereGeometry(0.22, 8, 8), stdMat(0xffffff, 0.75));
+    head.position.set(0, 0.62, 0.24);
+    const tail = new THREE.Mesh(new THREE.SphereGeometry(0.11, 6, 6), stdMat(0xffffff, 0.8));
+    tail.position.set(0, 0.3, -0.36);
+    g.add(body, head, tail);
+    for (const sx of [-0.09, 0.09]) {
+      const ear = new THREE.Mesh(new THREE.BoxGeometry(0.08, 0.34, 0.06), stdMat(0xf8fafc, 0.7));
+      ear.position.set(sx, 0.92, 0.2);
+      ear.rotation.z = -sx * 1.4;
+      const inner = new THREE.Mesh(new THREE.BoxGeometry(0.04, 0.22, 0.07), stdMat(0xfb7185, 0.6));
+      inner.position.set(sx, 0.91, 0.21);
+      g.add(ear, inner);
+    }
+  } else {
+    // Spectator penguin cheering by the slopes/riverbank
+    const body = new THREE.Mesh(new THREE.SphereGeometry(0.38, 10, 8), stdMat(0x1e293b, 0.6));
+    body.scale.set(1, 1.25, 0.92);
+    body.position.set(0, 0.48, 0);
+    const belly = new THREE.Mesh(new THREE.SphereGeometry(0.28, 8, 6), stdMat(0xf8fafc, 0.7));
+    belly.scale.set(0.9, 1.08, 0.5);
+    belly.position.set(0, 0.46, 0.22);
+    const head = new THREE.Mesh(new THREE.SphereGeometry(0.28, 10, 8), stdMat(0x1e293b, 0.6));
+    head.position.set(0, 0.96, 0.04);
+    const beak = new THREE.Mesh(new THREE.ConeGeometry(0.08, 0.2, 6), stdMat(0xf97316, 0.5));
+    beak.rotation.x = Math.PI / 2;
+    beak.position.set(0, 0.94, 0.32);
+    const scarf = new THREE.Mesh(new THREE.TorusGeometry(0.24, 0.06, 6, 12), stdMat(0x38bdf8, 0.5));
+    scarf.rotation.x = Math.PI / 2;
+    scarf.position.set(0, 0.76, 0.04);
+    g.add(body, belly, head, beak, scarf);
+  }
+
+  return g;
+}
+
+/** Build a stylized skyscraper tower for city skyline banks. */
+export function buildCityTower(height: number, bodyColor: number): THREE.Group {
+  const g = new THREE.Group();
+  const tower = new THREE.Mesh(
+    new THREE.BoxGeometry(3.4, height, 3.4),
+    stdMat(bodyColor, 0.65),
+  );
+  tower.position.y = height * 0.5;
+  tower.castShadow = true;
+  const snowRoof = new THREE.Mesh(
+    new THREE.BoxGeometry(3.6, 0.38, 3.6),
+    stdMat(0xf8fafc, 0.8),
+  );
+  snowRoof.position.y = height + 0.19;
+  g.add(tower, snowRoof);
+
+  const floors = Math.max(2, Math.floor(height / 2.2));
+  for (let f = 1; f < floors; f++) {
+    const win = new THREE.Mesh(
+      new THREE.BoxGeometry(3.48, 0.36, 2.2),
+      stdMat(f % 2 === 0 ? 0xfef08a : 0x38bdf8, 0.25),
+    );
+    win.position.y = f * 2.0;
+    g.add(win);
+  }
+  return g;
+}
+
+/** Build layered sandstone cliffs/mesas for canyon riversides. */
+export function buildCanyonMesa(height: number): THREE.Group {
+  const g = new THREE.Group();
+  const base = new THREE.Mesh(
+    new THREE.CylinderGeometry(2.0, 3.1, height, 6),
+    stdMat(0xc2410c, 0.85),
+  );
+  base.position.y = height * 0.5;
+  const cap = new THREE.Mesh(
+    new THREE.CylinderGeometry(1.75, 2.05, height * 0.28, 6),
+    stdMat(0xea580c, 0.8),
+  );
+  cap.position.y = height + height * 0.14;
+  const snowCap = new THREE.Mesh(
+    new THREE.CylinderGeometry(1.5, 1.75, 0.35, 6),
+    stdMat(0xfefce8, 0.85),
+  );
+  snowCap.position.y = height + height * 0.28 + 0.15;
+  g.add(base, cap, snowCap);
+  return g;
+}

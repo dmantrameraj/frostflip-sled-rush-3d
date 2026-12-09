@@ -1,5 +1,7 @@
 export type BiomeId = 'alpine' | 'city' | 'halfpipe' | 'canyon';
 
+export type SceneryId = 'forest_animals' | 'riverside_forest' | 'city_skyline' | 'canyon_river';
+
 export type WeatherId =
   | 'crisp_snow'
   | 'gusty_blizzard'
@@ -64,6 +66,7 @@ export interface LevelDef {
   name: string;
   biome: BiomeId;
   weather: WeatherId;
+  scenery?: SceneryId;
   lengthMeters: number;
   baseSpeed: number;
   maxSpeed: number;

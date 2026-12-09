@@ -55,3 +55,18 @@ export function wrapLocalCoord(value: number, min: number, max: number): number 
   if (span <= 0) return min;
   return min + ((((value - min) % span) + span) % span);
 }
+
+/** Exact sweet-spot percentage threshold shared between slingshot launch logic and SVG arc UI. */
+export function getSlingshotSweetSpotMin(slingshotLevel: number): number {
+  return Math.max(72, 84 - slingshotLevel * 1.1);
+}
+
+/** Exact (x, y) point along the 160x86 slingshot semicircle arc (center 80,76 radius 65) for 0..100%. */
+export function getSlingshotArcPoint(powerPct: number): { x: number; y: number } {
+  const clamped = Math.max(0, Math.min(100, powerPct));
+  const angle = (clamped / 100) * Math.PI;
+  return {
+    x: 80 - 65 * Math.cos(angle),
+    y: 76 - 65 * Math.sin(angle),
+  };
+}

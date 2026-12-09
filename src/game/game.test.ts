@@ -20,6 +20,8 @@ import { generateTrackChunk, getEndlessBiomeForChunk } from './trackGenerator';
 import {
   computePropellerDelta,
   computeTargetRpm,
+  getSlingshotArcPoint,
+  getSlingshotSweetSpotMin,
   stepWeatherIntensity,
   wrapLocalCoord,
 } from './weatherRpm';
@@ -240,5 +242,24 @@ describe('progression & economy', () => {
     }
     expect(wrapLocalCoord(-3.5, -3, 15)).toBeCloseTo(14.5);
     expect(wrapLocalCoord(16.2, -3, 15)).toBeCloseTo(-1.8);
+  });
+
+  it('aligns slingshot power arc endpoints/knob cleanly and includes forest, riverside & canyon scenery across levels', () => {
+    expect(getSlingshotSweetSpotMin(1)).toBeCloseTo(82.9);
+    const left = getSlingshotArcPoint(0);
+    const peak = getSlingshotArcPoint(50);
+    const right = getSlingshotArcPoint(100);
+    expect(left.x).toBeCloseTo(15);
+    expect(left.y).toBeCloseTo(76);
+    expect(peak.x).toBeCloseTo(80);
+    expect(peak.y).toBeCloseTo(11);
+    expect(right.x).toBeCloseTo(145);
+    expect(right.y).toBeCloseTo(76);
+
+    const sceneries = new Set(LEVELS.map((l) => l.scenery));
+    expect(sceneries.has('forest_animals')).toBe(true);
+    expect(sceneries.has('riverside_forest')).toBe(true);
+    expect(sceneries.has('city_skyline')).toBe(true);
+    expect(sceneries.has('canyon_river')).toBe(true);
   });
 });
