@@ -120,7 +120,7 @@ export class SledRushEngine {
   private activeEntries: ActiveMeshEntry[] = [];
   private segments: BiomeSegment[] = [];
   private animatedAnimals: { mesh: THREE.Group; baseY: number; phase: number }[] = [];
-  private riverRipples: { mesh: THREE.Mesh; baseZ: number }[] = [];
+  private riverRipples: { mesh: THREE.Mesh; baseZ: number; minZ: number; maxZ: number }[] = [];
   private nextGenZ = 0;
   private nextItemId = 1;
   private endlessChunkIndex = 0;
@@ -632,7 +632,12 @@ export class SledRushEngine {
             rz,
           );
           group.add(ripple);
-          this.riverRipples.push({ mesh: ripple, baseZ: rz });
+          this.riverRipples.push({
+            mesh: ripple,
+            baseZ: rz,
+            minZ: -halfLen + 4,
+            maxZ: halfLen - 4,
+          });
         }
 
         const farShore = new THREE.Mesh(
@@ -669,7 +674,10 @@ export class SledRushEngine {
 
     // Rich roadside forest, wildlife animals, riversides, city towers, or canyon cliffs
     const halfLen = length * 0.5;
-    const bankY = biome === 'halfpipe' ? 2.15 : 0.95;
+    const getBankTopY = (outFromTrack: number): number =>
+      biome === 'halfpipe'
+        ? 1.1 + 1.6 * Math.cos(0.32) + (outFromTrack - 6) * Math.sin(0.32) - 0.1
+        : 0.95;
     const animalCycle: SceneryAnimalKind[] = ['deer', 'fox', 'rabbit', 'penguin'];
     let propIdx = 0;
 
@@ -700,19 +708,21 @@ export class SledRushEngine {
               });
             }
           } else {
+            const pineOut = 3.2 + xJitter;
             const pine = buildObstacleMesh('pine');
             const scale = 1.05 + ((propIdx + (side > 0 ? 1 : 0)) % 3) * 0.28;
             pine.scale.setScalar(scale);
-            pine.position.set(side * (TRACK_HALF_WIDTH + 3.2 + xJitter), bankY, lz);
+            pine.position.set(side * (TRACK_HALF_WIDTH + pineOut), getBankTopY(pineOut), lz);
             pine.rotation.x = -SLOPE_ANGLE;
             group.add(pine);
 
             // Second background forest row for lush woodland depth
+            const backOut = 7.2 + xJitter * 0.7;
             const backPine = buildObstacleMesh('pine');
             backPine.scale.setScalar(1.25 + (propIdx % 2) * 0.3);
             backPine.position.set(
-              side * (TRACK_HALF_WIDTH + 7.2 + xJitter * 0.7),
-              bankY,
+              side * (TRACK_HALF_WIDTH + backOut),
+              getBankTopY(backOut),
               lz + 9,
             );
             backPine.rotation.x = -SLOPE_ANGLE;
@@ -722,8 +732,9 @@ export class SledRushEngine {
             if (propIdx % 2 === 1 || lz < -halfLen + 45) {
               const kind = animalCycle[(propIdx + (side > 0 ? 1 : 0)) % animalCycle.length];
               const animal = buildSceneryAnimal(kind);
-              const ay = bankY + (biome === 'halfpipe' ? 0.15 : 0);
-              animal.position.set(side * (TRACK_HALF_WIDTH + 2.0 + (propIdx % 3) * 0.4), ay, lz + 5);
+              const animalOut = 2.0 + (propIdx % 3) * 0.4;
+              const ay = getBankTopY(animalOut);
+              animal.position.set(side * (TRACK_HALF_WIDTH + animalOut), ay, lz + 5);
               animal.rotation.set(-SLOPE_ANGLE, side > 0 ? -Math.PI * 0.45 : Math.PI * 0.45, 0);
               group.add(animal);
               this.animatedAnimals.push({
@@ -732,9 +743,10 @@ export class SledRushEngine {
                 phase: propIdx * 1.1 + side,
               });
             } else if (propIdx % 6 === 0 && side === -1) {
+              const cabinOut = 6.4;
               const cabin = buildObstacleMesh('cabin');
               cabin.scale.setScalar(0.85);
-              cabin.position.set(-(TRACK_HALF_WIDTH + 6.4), bankY, lz + 4);
+              cabin.position.set(-(TRACK_HALF_WIDTH + cabinOut), getBankTopY(cabinOut), lz + 4);
               cabin.rotation.x = -SLOPE_ANGLE;
               group.add(cabin);
             }
@@ -742,15 +754,16 @@ export class SledRushEngine {
         } else if (resolvedScenery === 'city_skyline') {
           const towerColors = [0x334155, 0x1e293b, 0x475569, 0x3b82f6];
           const height = 6 + ((propIdx * 3 + (side > 0 ? 2 : 0)) % 5) * 2.1;
+          const towerOut = 5.2 + xJitter * 0.6;
           const tower = buildCityTower(height, towerColors[propIdx % towerColors.length]);
-          tower.position.set(side * (TRACK_HALF_WIDTH + 5.2 + xJitter * 0.6), bankY, lz);
+          tower.position.set(side * (TRACK_HALF_WIDTH + towerOut), getBankTopY(towerOut), lz);
           tower.rotation.x = -SLOPE_ANGLE;
           group.add(tower);
 
           if (propIdx % 2 === 0) {
             const parkTree = buildObstacleMesh('pine');
             parkTree.scale.setScalar(0.85);
-            parkTree.position.set(side * (TRACK_HALF_WIDTH + 2.1), bankY, lz + 10);
+            parkTree.position.set(side * (TRACK_HALF_WIDTH + 2.1), getBankTopY(2.1), lz + 10);
             parkTree.rotation.x = -SLOPE_ANGLE;
             group.add(parkTree);
           }
@@ -762,20 +775,22 @@ export class SledRushEngine {
             cactus.rotation.x = -SLOPE_ANGLE;
             group.add(cactus);
           } else {
+            const mesaOut = 6.2 + xJitter * 0.5;
             const mesa = buildCanyonMesa(5 + (propIdx % 4) * 2.2);
-            mesa.position.set(-(TRACK_HALF_WIDTH + 6.2 + xJitter * 0.5), bankY, lz);
+            mesa.position.set(-(TRACK_HALF_WIDTH + mesaOut), getBankTopY(mesaOut), lz);
             mesa.rotation.x = -SLOPE_ANGLE;
             group.add(mesa);
 
             if (propIdx % 2 === 1) {
               const kind: SceneryAnimalKind = propIdx % 3 === 0 ? 'rabbit' : 'fox';
               const animal = buildSceneryAnimal(kind);
-              animal.position.set(-(TRACK_HALF_WIDTH + 2.2), bankY, lz + 8);
+              const ay = getBankTopY(2.2);
+              animal.position.set(-(TRACK_HALF_WIDTH + 2.2), ay, lz + 8);
               animal.rotation.set(-SLOPE_ANGLE, Math.PI * 0.45, 0);
               group.add(animal);
               this.animatedAnimals.push({
                 mesh: animal,
-                baseY: bankY,
+                baseY: ay,
                 phase: propIdx * 0.8,
               });
             }
@@ -1150,8 +1165,11 @@ export class SledRushEngine {
     }
 
     for (const ripple of this.riverRipples) {
-      const offset = (this.elapsedTime * 11) % 22;
-      ripple.mesh.position.z = ripple.baseZ + offset;
+      ripple.mesh.position.z = wrapLocalCoord(
+        ripple.baseZ + this.elapsedTime * 11,
+        ripple.minZ,
+        ripple.maxZ,
+      );
     }
 
     this.stepParticles(dt);
