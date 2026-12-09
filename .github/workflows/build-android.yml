@@ -32,11 +32,11 @@ jobs:
           npm run build
           npx cap sync android
 
-      - name: Accept Android SDK licenses & install Platform 37
+      - name: Accept Android SDK licenses
         run: |
           SDK_ROOT="${ANDROID_SDK_ROOT:-/usr/local/lib/android/sdk}"
           yes | "$SDK_ROOT/cmdline-tools/latest/bin/sdkmanager" --licenses > /dev/null || true
-          "$SDK_ROOT/cmdline-tools/latest/bin/sdkmanager" "platforms;android-37" "platform-tools"
+          ls "$SDK_ROOT/platforms" || true
 
       - name: Cache Gradle packages
         uses: actions/cache@v4
