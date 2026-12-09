@@ -48,9 +48,13 @@ jobs:
           restore-keys: |
             ${{ runner.os }}-gradle-
 
-      - name: Restore local debug keystore
+      - name: Restore local debug & Play upload keystores
         env:
           KEYSTORE_B64: ${{ secrets.ANDROID_DEBUG_KEYSTORE_B64 }}
+          PLAY_B64: ${{ secrets.PLAY_UPLOAD_KEYSTORE_B64 }}
+          RAW_PLAY_STORE_PASS: ${{ secrets.PLAY_KEYSTORE_PASSWORD }}
+          RAW_PLAY_KEY_PASS: ${{ secrets.PLAY_KEY_PASSWORD }}
+          RAW_PLAY_ALIAS: ${{ secrets.PLAY_KEY_ALIAS }}
         run: |
           if [ -n "$KEYSTORE_B64" ]; then
             KS_PATH="${GITHUB_WORKSPACE}/debug.keystore"
@@ -60,21 +64,41 @@ jobs:
             cp "$KS_PATH" "$HOME/.android/debug.keystore"
             echo "ANDROID_DEBUG_KEYSTORE_PATH=$KS_PATH" >> "$GITHUB_ENV"
           fi
+          if [ -n "$PLAY_B64" ]; then
+            PLAY_KS_PATH="${GITHUB_WORKSPACE}/play-upload.jks"
+            PLAY_STORE_PASS="$(printf '%s' "$RAW_PLAY_STORE_PASS" | tr -d '\r\n')"
+            PLAY_KEY_PASS="$(printf '%s' "$RAW_PLAY_KEY_PASS" | tr -d '\r\n')"
+            PLAY_ALIAS="$(printf '%s' "$RAW_PLAY_ALIAS" | tr -d '\r\n')"
+            printf '%s' "$PLAY_B64" | tr -d '\r\n ' | base64 -d > "$PLAY_KS_PATH"
+            keytool -list -keystore "$PLAY_KS_PATH" -storepass "$PLAY_STORE_PASS" -alias "$PLAY_ALIAS"
+            echo "PLAY_UPLOAD_KEYSTORE_PATH=$PLAY_KS_PATH" >> "$GITHUB_ENV"
+            echo "PLAY_KEYSTORE_PASSWORD=$PLAY_STORE_PASS" >> "$GITHUB_ENV"
+            echo "PLAY_KEY_PASSWORD=$PLAY_KEY_PASS" >> "$GITHUB_ENV"
+            echo "PLAY_KEY_ALIAS=$PLAY_ALIAS" >> "$GITHUB_ENV"
+          fi
 
-      - name: Build Debug APK
+      - name: Build Debug APK & Signed Release AAB
         run: |
           chmod +x android/gradlew
           cd android
-          ./gradlew assembleDebug --no-daemon
+          ./gradlew assembleDebug bundleRelease --no-daemon
 
-      - name: Verify APK signing certificate
+      - name: Verify APK & Release AAB signatures
         run: |
           APKSIGNER="$(find "${ANDROID_SDK_ROOT:-/usr/local/lib/android/sdk}/build-tools" -name apksigner | sort -V | tail -n 1)"
           "$APKSIGNER" verify --print-certs android/app/build/outputs/apk/debug/app-debug.apk
+          jarsigner -verify -verbose -certs android/app/build/outputs/bundle/release/app-release.aab | grep -E "jar verified|FrostFlip"
 
       - name: Upload Debug APK
         uses: actions/upload-artifact@v4
         with:
           name: frostflip-app-debug-apk
           path: android/app/build/outputs/apk/debug/app-debug.apk
+          if-no-files-found: error
+
+      - name: Upload Play Store Release AAB
+        uses: actions/upload-artifact@v4
+        with:
+          name: frostflip-app-release-aab
+          path: android/app/build/outputs/bundle/release/app-release.aab
           if-no-files-found: error

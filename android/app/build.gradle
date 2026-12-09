@@ -11,8 +11,13 @@ android {
     namespace = "com.frostflip.sledrush"
     compileSdk = rootProject.ext.compileSdkVersion
     def ciDebugKeystore = System.getenv("ANDROID_DEBUG_KEYSTORE_PATH")
-    if (ciDebugKeystore) {
-        signingConfigs {
+    def playKeystorePath = System.getenv("PLAY_UPLOAD_KEYSTORE_PATH")
+    def playStorePassword = System.getenv("PLAY_KEYSTORE_PASSWORD")
+    def playKeyAlias = System.getenv("PLAY_KEY_ALIAS")
+    def playKeyPassword = System.getenv("PLAY_KEY_PASSWORD")
+
+    signingConfigs {
+        if (ciDebugKeystore) {
             debug {
                 storeFile file(ciDebugKeystore)
                 storePassword "android"
@@ -20,12 +25,21 @@ android {
                 keyPassword "android"
             }
         }
+        if (playKeystorePath && playStorePassword && playKeyAlias && playKeyPassword) {
+            release {
+                storeFile file(playKeystorePath)
+                storePassword playStorePassword
+                keyAlias playKeyAlias
+                keyPassword playKeyPassword
+            }
+        }
     }
     defaultConfig {
         applicationId "com.frostflip.sledrush"
         minSdkVersion rootProject.ext.minSdkVersion
-        versionCode 4
-        versionName "1.0.3"
+        targetSdkVersion rootProject.ext.targetSdkVersion
+        versionCode 5
+        versionName "1.0.4"
         testInstrumentationRunner "androidx.test.runner.AndroidJUnitRunner"
         aaptOptions {
              // Files and dirs to omit from the packaged assets dir, modified to accommodate modern web apps.
@@ -35,6 +49,9 @@ android {
     }
     buildTypes {
         release {
+            if (playKeystorePath && playStorePassword && playKeyAlias && playKeyPassword) {
+                signingConfig signingConfigs.release
+            }
             minifyEnabled true
             proguardFiles getDefaultProguardFile('proguard-android-optimize.txt'), 'proguard-rules.pro'
         }
