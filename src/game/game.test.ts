@@ -17,6 +17,12 @@ import {
   purchaseUpgrade,
 } from './storage';
 import { generateTrackChunk, getEndlessBiomeForChunk } from './trackGenerator';
+import {
+  computePropellerDelta,
+  computeTargetRpm,
+  stepWeatherIntensity,
+  wrapLocalCoord,
+} from './weatherRpm';
 import type { GhostSample, RunTelemetry } from '../types/game';
 
 describe('trackGenerator & levels', () => {
@@ -100,6 +106,7 @@ describe('progression & economy', () => {
       targetMeters: 650,
       progressPct: 100,
       speedKmh: 96,
+      rpm: 4800,
       coinsCollected: 45,
       score: 1600,
       flipsLanded: 4,
@@ -208,5 +215,30 @@ describe('progression & economy', () => {
     const t5 = claimReferralTier(save, 5);
     expect(t5?.unlockSledId).toBe('wing_rocket');
     expect(save.ownedSleds).toContain('wing_rocket');
+  });
+
+  it('scales sled RPM dynamically with phase/boost and guards propeller frame step against aliasing', () => {
+    const idleRpm = computeTargetRpm('menu', 0, false, 0);
+    const pullRpm = computeTargetRpm('slingshot', 0, false, 80);
+    const cruiseRpm = computeTargetRpm('playing', 40, false, 0);
+    const boostRpm = computeTargetRpm('playing', 40, true, 0);
+
+    expect(pullRpm).toBeGreaterThan(idleRpm);
+    expect(cruiseRpm).toBeGreaterThan(pullRpm);
+    expect(boostRpm).toBeGreaterThan(cruiseRpm);
+    expect(computePropellerDelta(boostRpm, 0.033)).toBeLessThanOrEqual(0.52);
+    expect(computePropellerDelta(0, 0.016)).toBe(0);
+  });
+
+  it('ramps weather intensity gradually and wraps local precipitation coordinates cleanly', () => {
+    let intensity = 0.18;
+    for (let s = 0; s < 10; s++) {
+      const next = stepWeatherIntensity(intensity, 1.0, 1.0, 0.16);
+      expect(next).toBeGreaterThan(intensity);
+      expect(next).toBeLessThanOrEqual(1.0);
+      intensity = next;
+    }
+    expect(wrapLocalCoord(-3.5, -3, 15)).toBeCloseTo(14.5);
+    expect(wrapLocalCoord(16.2, -3, 15)).toBeCloseTo(-1.8);
   });
 });

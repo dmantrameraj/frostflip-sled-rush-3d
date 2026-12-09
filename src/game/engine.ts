@@ -23,6 +23,13 @@ import {
   type RiderRig,
 } from './meshes';
 import { generateTrackChunk, getEndlessBiomeForChunk } from './trackGenerator';
+import {
+  computePropellerDelta,
+  computeTargetRpm,
+  smoothRpm,
+  stepWeatherIntensity,
+  wrapLocalCoord,
+} from './weatherRpm';
 import type {
   BiomeId,
   BiomeSegment,
@@ -89,6 +96,7 @@ export class SledRushEngine {
   private garageShowcase = false;
   private resizeObserver: ResizeObserver | null = null;
   private currentWeather: WeatherId = 'crisp_snow';
+  private weatherIntensity = 0.35;
   private lightningCooldown = 3.8;
   private lightningFlash = 0;
 
@@ -337,23 +345,47 @@ export class SledRushEngine {
     this.scene.add(this.shockwaveRing);
   }
 
+  private makeWeatherSpriteTexture(): THREE.CanvasTexture | null {
+    if (typeof document === 'undefined') return null;
+    const size = 32;
+    const c = document.createElement('canvas');
+    c.width = size;
+    c.height = size;
+    const ctx = c.getContext('2d');
+    if (!ctx) return null;
+    const g = ctx.createRadialGradient(size / 2, size / 2, 1, size / 2, size / 2, size / 2);
+    g.addColorStop(0, 'rgba(255,255,255,1)');
+    g.addColorStop(0.55, 'rgba(255,255,255,0.75)');
+    g.addColorStop(1, 'rgba(255,255,255,0)');
+    ctx.fillStyle = g;
+    ctx.fillRect(0, 0, size, size);
+    const tex = new THREE.CanvasTexture(c);
+    tex.needsUpdate = true;
+    return tex;
+  }
+
   private buildSnowfall(): void {
-    const count = 180;
+    const count = 210;
     this.snowPositions = new Float32Array(count * 3);
     for (let i = 0; i < count; i++) {
       this.snowPositions[i * 3] = (Math.random() - 0.5) * 32;
-      this.snowPositions[i * 3 + 1] = Math.random() * 18 - 4;
-      this.snowPositions[i * 3 + 2] = Math.random() * 48 - 10;
+      this.snowPositions[i * 3 + 1] = -3 + Math.random() * 18;
+      this.snowPositions[i * 3 + 2] = -8 + Math.random() * 44;
     }
     const geo = new THREE.BufferGeometry();
     geo.setAttribute('position', new THREE.BufferAttribute(this.snowPositions, 3));
+    const spriteTex = this.makeWeatherSpriteTexture();
     const mat = new THREE.PointsMaterial({
       color: 0xffffff,
-      size: 0.22,
+      size: 0.24,
+      map: spriteTex ?? undefined,
+      alphaTest: 0.04,
+      depthWrite: false,
       transparent: true,
-      opacity: 0.78,
+      opacity: 0.35,
     });
     this.snowPoints = new THREE.Points(geo, mat);
+    this.snowPoints.frustumCulled = false;
     this.scene.add(this.snowPoints);
   }
 
@@ -463,7 +495,8 @@ export class SledRushEngine {
       mat.color.setHex(wp.particleColor);
       mat.size = wp.particleSize;
     }
-    this.lightningCooldown = 2.6 + Math.random() * 2.5;
+    this.weatherIntensity = this.phase === 'menu' ? 0.55 : 0.18;
+    this.lightningCooldown = 3.2 + Math.random() * 2.5;
     this.lightningFlash = 0;
   }
 
@@ -617,6 +650,7 @@ export class SledRushEngine {
       targetMeters: mode === 'level' ? levelDef.lengthMeters : 0,
       progressPct: 0,
       speedKmh: 0,
+      rpm: 0,
       coinsCollected: 0,
       score: 0,
       flipsLanded: 0,
@@ -890,8 +924,16 @@ export class SledRushEngine {
       }
     }
 
+    const targetRpm = computeTargetRpm(
+      this.phase,
+      this.speedZ,
+      this.boostTimer > 0,
+      this.telemetry.slingshotPower,
+    );
+    this.telemetry.rpm = smoothRpm(this.telemetry.rpm, targetRpm, dt);
+
     if (this.rider.propeller) {
-      this.rider.propeller.rotation.z += dt * (this.phase === 'playing' ? 24 : 5);
+      this.rider.propeller.rotation.z += computePropellerDelta(this.telemetry.rpm, dt);
     }
 
     this.stepParticles(dt);
@@ -1458,6 +1500,9 @@ export class SledRushEngine {
   }
 
   private triggerCrash(reason: string): void {
+    this.speedZ = 0;
+    this.telemetry.speedKmh = 0;
+    this.telemetry.rpm = 0;
     sound.playCrash();
     triggerHaptic([60, 30, 90]);
     this.cameraShake = 0.75;
@@ -1496,27 +1541,32 @@ export class SledRushEngine {
 
   private stepSnowAndShockwave(dt: number): void {
     const wp = WEATHER_PROFILES[this.currentWeather];
+    const targetIntensity = this.phase === 'playing' ? 1.0 : 0.55;
+    this.weatherIntensity = stepWeatherIntensity(this.weatherIntensity, targetIntensity, dt, 0.16);
+
     if (this.snowPoints) {
+      // Keep weather volume anchored to rider so drops fall gradually instead of teleporting across world Z
+      this.snowPoints.position.set(this.riderX, this.riderY, this.riderZ);
       const posAttr = this.snowPoints.geometry.getAttribute('position') as THREE.BufferAttribute;
+      const mat = this.snowPoints.material as THREE.PointsMaterial;
+      mat.opacity = 0.24 + 0.56 * this.weatherIntensity;
+
       const arr = this.snowPositions;
       const count = arr.length / 3;
-      const minY = this.riderY - 4;
-      const maxY = this.riderY + 14;
-      const minZ = this.riderZ - 10;
-      const maxZ = this.riderZ + 38;
-      const minX = this.riderX - 18;
-      const maxX = this.riderX + 18;
+      const fallRate = wp.fallSpeed * (0.42 + 0.58 * this.weatherIntensity);
+      const windRate = wp.windX * (0.35 + 0.65 * this.weatherIntensity);
+      const swayAmp = wp.hasLightning ? 0.12 : 0.65;
+
       for (let i = 0; i < count; i++) {
-        arr[i * 3 + 1] -= dt * wp.fallSpeed;
-        arr[i * 3] +=
-          wp.windX * dt + Math.sin(this.elapsedTime * 1.8 + i) * dt * 0.8;
-        if (arr[i * 3 + 1] < minY) arr[i * 3 + 1] = maxY;
-        if (arr[i * 3] < minX) arr[i * 3] = maxX;
-        else if (arr[i * 3] > maxX) arr[i * 3] = minX;
-        if (arr[i * 3 + 2] < minZ || arr[i * 3 + 2] > maxZ) {
-          arr[i * 3 + 2] = minZ + Math.random() * 48;
-          arr[i * 3] = this.riderX + (Math.random() - 0.5) * 32;
-        }
+        // Gentle per-drop speed variation (0.85..1.15) with steady downward wrap
+        const dropFactor = 0.85 + (i % 7) * 0.05;
+        const y = arr[i * 3 + 1] - dt * fallRate * dropFactor;
+        const x =
+          arr[i * 3] +
+          windRate * dt +
+          Math.sin(this.elapsedTime * 1.4 + i) * dt * swayAmp;
+        arr[i * 3] = wrapLocalCoord(x, -16, 16);
+        arr[i * 3 + 1] = wrapLocalCoord(y, -3, 15);
       }
       posAttr.needsUpdate = true;
     }

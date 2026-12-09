@@ -159,7 +159,7 @@ export class AppUI {
       distEl.textContent = `${this.telemetry.distanceMeters}m`;
     }
     if (subEl) {
-      const airText =
+      const airOrSpeedText =
         this.telemetry.currentAirTime > 0.1
           ? `AIR ${this.telemetry.currentAirTime.toFixed(1)}s`
           : `${this.telemetry.speedKmh} KM/H`;
@@ -171,7 +171,7 @@ export class AppUI {
         this.telemetry.mode === 'endless'
           ? `<span>AV ${this.telemetry.avalancheGapMeters}m</span>`
           : '';
-      subEl.innerHTML = `${ICONS.coin}<span>${this.telemetry.coinsCollected}</span><span>•</span><span>${airText}</span>${comboBadge}${avText}`;
+      subEl.innerHTML = `${ICONS.coin}<span>${this.telemetry.coinsCollected}</span><span>•</span><span>${airOrSpeedText}</span><span>•</span><span>${this.telemetry.rpm} RPM</span>${comboBadge}${avText}`;
     }
     if (fillEl && pctTag) {
       fillEl.style.height = `${this.telemetry.progressPct}%`;
@@ -364,7 +364,7 @@ export class AppUI {
       <div class="hud-center">
         <div class="hud-side-telemetry">
           <div class="dist-readout" id="hud-dist">${this.telemetry.distanceMeters}m</div>
-          <div class="hud-meta-strip" id="hud-sub">${ICONS.coin}<span>${this.telemetry.coinsCollected}</span><span>•</span><span>${this.telemetry.speedKmh} KM/H</span></div>
+          <div class="hud-meta-strip" id="hud-sub">${ICONS.coin}<span>${this.telemetry.coinsCollected}</span><span>•</span><span>${this.telemetry.speedKmh} KM/H</span><span>•</span><span>${this.telemetry.rpm} RPM</span></div>
         </div>
 
         ${

@@ -167,6 +167,7 @@ export interface RunTelemetry {
   targetMeters: number;
   progressPct: number;
   speedKmh: number;
+  rpm: number;
   coinsCollected: number;
   score: number;
   flipsLanded: number;
