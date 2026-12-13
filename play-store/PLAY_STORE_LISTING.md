@@ -60,7 +60,8 @@ Developed by Meraj Tech Service.
 ## 4. App Content & Policy Declarations (Verified Against Source Code)
 
 1. **Privacy Policy URL (Mandatory):**
-   - Host `play-store/privacy-policy.html` on a public HTTPS URL (e.g., GitHub Pages or Vercel) before submitting for review.
+   - Live public URL: `https://dmantrameraj.github.io/frostflip-privacy/`
+   - Data Deletion URL (for Data Safety): `https://dmantrameraj.github.io/frostflip-privacy/#data-deletion`
 2. **App Access:**
    - *"All functionality is available without special access"* (no login wall).
 3. **Ads:**
