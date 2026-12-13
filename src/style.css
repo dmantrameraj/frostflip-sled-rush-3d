@@ -942,3 +942,36 @@ body,
   font-weight: 800;
   text-transform: uppercase;
 }
+
+.vip-form-stack {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin-top: 8px;
+}
+
+.vip-label {
+  font-size: 11px;
+  font-weight: 800;
+  color: #0f172a;
+}
+
+.vip-consent-row {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  font-size: 11px;
+  font-weight: 700;
+  color: #334155;
+  line-height: 1.35;
+  margin: 4px 0 2px;
+  cursor: pointer;
+}
+
+.vip-consent-row input[type='checkbox'] {
+  margin-top: 2px;
+  width: 16px;
+  height: 16px;
+  accent-color: #0284c7;
+  flex-shrink: 0;
+}

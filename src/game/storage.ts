@@ -54,6 +54,8 @@ export function createDefaultSave(dateStr = todayKey()): SaveData {
     referredByCode: undefined,
     referralCount: 0,
     claimedReferralTiers: [],
+    vipJoined: false,
+    vipPendingSync: false,
     lastGiftDayIndex: 0,
     lastGiftClaimDate: '',
     questsDate: dateStr,
@@ -91,6 +93,11 @@ export function normalizeSave(raw: Partial<SaveData> | null | undefined, dateStr
     referralCode: raw.referralCode || base.referralCode,
     referralCount: typeof raw.referralCount === 'number' ? raw.referralCount : 0,
     claimedReferralTiers: Array.isArray(raw.claimedReferralTiers) ? raw.claimedReferralTiers : [],
+    vipJoined: Boolean(raw.vipJoined),
+    vipEmail: typeof raw.vipEmail === 'string' ? raw.vipEmail : undefined,
+    vipPhone: typeof raw.vipPhone === 'string' ? raw.vipPhone : undefined,
+    vipConsentAt: typeof raw.vipConsentAt === 'string' ? raw.vipConsentAt : undefined,
+    vipPendingSync: Boolean(raw.vipPendingSync),
     quests: Array.isArray(raw.quests) && raw.quests.length ? raw.quests : base.quests,
   };
 

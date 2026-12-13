@@ -1,6 +1,6 @@
 # Google Play Console Publishing Kit — FrostFlip by MTS
 
-Complete copy-paste values, store graphics checklist, and compliance answers verified against the `v1.0.7` (`versionCode 8`) release build (`com.frostflip.sledrush`).
+Complete copy-paste values, store graphics checklist, and compliance answers verified against the `v1.0.8` (`versionCode 9`) release build (`com.frostflip.sledrush`).
 
 ---
 
@@ -11,7 +11,7 @@ Complete copy-paste values, store graphics checklist, and compliance answers ver
 | **Package Name / App ID** | `com.frostflip.sledrush` |
 | **App Title** | `FrostFlip by MTS` |
 | **Developer Brand** | `Meraj Tech Service` |
-| **Version Name / Code** | `1.0.7` (`versionCode 8`) |
+| **Version Name / Code** | `1.0.8` (`versionCode 9`) |
 | **Min SDK / Target SDK** | Android 8.0 (API 26) / Target SDK 37 |
 | **Release AAB File** | `android/app/build/outputs/bundle/release/app-release.aab` |
 | **Upload Key SHA-256** | `C2:DA:68:04:33:C3:20:21:E7:1B:0F:7C:9B:3F:91:32:B6:52:34:F0:38:05:C0:62:18:07:7D:43:6B:73:3E:F3` |
@@ -68,21 +68,27 @@ Developed by Meraj Tech Service.
 4. **Content Rating (IARC):**
    - Category: **Game**
    - Violence / Blood / Sexual Content / Profanity / Gambling / User Interaction / Unrestricted Web Access: **No** -> Expected rating: **Everyone (3+ / PEGI 3)**.
-5. **Target Audience:**
-   - Recommended: **13–15, 16–17, 18+** (or General Audience — avoids extra *Designed for Families* Teacher Approved / Ad SDK restrictions unless you specifically target Under-13).
+5. **Target Audience (IMPORTANT — Families Policy):**
+   - Select **13–15**, **16–17**, **18+** ONLY.
+   - **Do NOT select Under 13** (5 & under, 6–8, 9–12), because Google Play strictly restricts collecting email & WhatsApp/phone numbers for marketing from children under 13.
 6. **Data Safety Form:**
-   - **Does your app collect or share any of the required user data types?** -> **No** (verified from `AndroidManifest.xml`, `storage.ts`, `analytics.ts`, `notifications.ts`: all saves, stats, and local notification schedules stay strictly on device).
+   - **Does your app collect or share any of the required user data types?** -> **Yes**
+   - **Is all of the user data collected by your app encrypted in transit?** -> **Yes** (HTTPS/TLS)
+   - **Do you provide a way for users to request that their data is deleted?** -> **Yes** (link to `privacy-policy.html#data-deletion` + email `merajalaminfoseek@gmail.com`)
+   - **Data Types Collected:**
+     - **Personal info -> Email address:** Collected (Not shared), **Optional** (users can choose whether this data is collected), Purpose: **Developer communications** & **Advertising or marketing** (plus App functionality for optional VIP reward).
+     - **Personal info -> Phone number:** Collected (Not shared), **Optional**, Purpose: **Developer communications** & **Advertising or marketing**.
 7. **Government Apps / Financial Features / Health:**
    - **No** for all.
 
 ---
 
-## 5. Recommended Play Console Release Notes (`1.0.7` / `8`)
+## 5. Recommended Play Console Release Notes (`1.0.8` / `9`)
 
 ```text
 Initial public release of FrostFlip by MTS!
 • Slingshot launch mechanics, tap-to-jump, flips, and boost combos
 • 12 progressive stages + Endless Mode across 4 snowy biomes
 • Garage with unlockable sleds, riders, upgrades & ghost racing
-• Offline-first saves & optional local daily reminders
+• Optional VIP Frost Club (WhatsApp & Email updates) + offline-first saves
 ```

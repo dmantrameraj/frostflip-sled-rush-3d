@@ -156,6 +156,11 @@ export interface SaveData {
   referredByCode?: string;
   referralCount: number;
   claimedReferralTiers: number[];
+  vipJoined?: boolean;
+  vipEmail?: string;
+  vipPhone?: string;
+  vipConsentAt?: string;
+  vipPendingSync?: boolean;
   lastGiftDayIndex: number;
   lastGiftClaimDate: string; // YYYY-MM-DD
   questsDate: string;

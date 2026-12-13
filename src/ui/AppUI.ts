@@ -11,6 +11,13 @@ import {
 } from '../game/config';
 import { analytics } from '../game/analytics';
 import { sound } from '../game/audio';
+import {
+  VIP_REWARD_COINS,
+  VIP_REWARD_GEMS,
+  getLeadWebhookUrl,
+  submitVipLead,
+  syncPendingVipLead,
+} from '../game/leads';
 import { monetization } from '../game/monetization';
 import { notifications, type ReminderPayload } from '../game/notifications';
 import {
@@ -47,7 +54,7 @@ import type {
 } from '../types/game';
 import { ICONS } from './icons';
 
-type ActiveModal = 'none' | 'garage' | 'quests' | 'shop' | 'refer' | 'stats' | 'ad_preview';
+type ActiveModal = 'none' | 'garage' | 'quests' | 'shop' | 'refer' | 'vip' | 'stats' | 'ad_preview';
 
 export class AppUI {
   private root: HTMLElement;
@@ -81,6 +88,12 @@ export class AppUI {
   private notifPreviewTimer: number | null = null;
   private referralStatusMsg = '';
   private referralStatusOk = true;
+  private vipStatusMsg = '';
+  private vipStatusOk = true;
+  private vipSubmitting = false;
+  private vipDraftEmail = '';
+  private vipDraftPhone = '';
+  private vipDraftConsent = false;
 
   constructor(root: HTMLElement, engine: SledRushEngine, save: SaveData) {
     this.root = root;
@@ -90,6 +103,9 @@ export class AppUI {
     this.telemetry = engine.getTelemetry();
     sound.setMuted(save.muted);
     void notifications.syncSchedules(this.save);
+    void syncPendingVipLead(this.save).then((synced) => {
+      if (synced) persistSave(this.save);
+    });
     this.render();
   }
 
@@ -737,6 +753,55 @@ export class AppUI {
               </div>
               <button class="small-btn" id="btn-gem-swap" ${this.save.gems < 5 ? 'disabled' : ''}>Swap</button>
             </div>
+            <div class="row-item" style="background:#ecfeff">
+              <div class="row-info">
+                <strong>VIP WhatsApp &amp; Email Club</strong>
+                <span>${this.save.vipJoined ? 'Joined • Update contact or view status' : `Optional updates &amp; promo codes (+${VIP_REWARD_COINS} ${ICONS.coin} &amp; +${VIP_REWARD_GEMS} ${ICONS.gem})`}</span>
+              </div>
+              <button class="small-btn gold" id="btn-open-vip">${this.save.vipJoined ? 'Joined ✓' : 'Join'}</button>
+            </div>
+          </div>
+        </div>
+      `;
+    }
+
+    if (this.modal === 'vip') {
+      const joined = Boolean(this.save.vipJoined);
+      return `
+        <div class="modal-backdrop">
+          <div class="modal-card">
+            <div class="modal-head">
+              <h2 class="modal-title">${ICONS.bellOn} VIP Frost Club</h2>
+              <button class="small-btn" id="close-modal">No Thanks</button>
+            </div>
+            <div class="row-item" style="background:#ecfeff;flex-direction:column;align-items:stretch">
+              <div class="row-info">
+                <strong>${joined ? 'You are in the VIP Club!' : `Optional WhatsApp &amp; Email Updates (+${VIP_REWARD_COINS} ${ICONS.coin} &amp; +${VIP_REWARD_GEMS} ${ICONS.gem})`}</strong>
+                <span>Get new level alerts, seasonal events &amp; special offers from Meraj Tech Service directly on WhatsApp and Email.</span>
+              </div>
+              <div class="vip-form-stack">
+                <label class="vip-label" for="input-vip-email">Email Address</label>
+                <input class="refer-input" id="input-vip-email" type="email" placeholder="you@example.com" value="${this.vipDraftEmail}" maxlength="120" autocomplete="email" />
+                <label class="vip-label" for="input-vip-phone">WhatsApp / Mobile Number</label>
+                <input class="refer-input" id="input-vip-phone" type="tel" placeholder="+91 98765 43210" value="${this.vipDraftPhone}" maxlength="24" autocomplete="tel" />
+                <label class="vip-consent-row">
+                  <input type="checkbox" id="input-vip-consent" ${this.vipDraftConsent ? 'checked' : ''} />
+                  <span>I optionally agree to receive game updates &amp; marketing messages on WhatsApp and Email from Meraj Tech Service.</span>
+                </label>
+                <button class="small-btn gold" id="btn-submit-vip" style="justify-content:center;padding:10px 14px" ${this.vipSubmitting ? 'disabled' : ''}>
+                  ${this.vipSubmitting ? 'Saving...' : joined ? 'Update VIP Contact' : `Join &amp; Claim +${VIP_REWARD_COINS} Coins`}
+                </button>
+              </div>
+              ${
+                this.vipStatusMsg
+                  ? `<div style="font-size:11px;font-weight:800;margin-top:6px;color:${this.vipStatusOk ? '#15803d' : '#dc2626'}">${this.vipStatusMsg}</div>`
+                  : ''
+              }
+            </div>
+            <div class="brand-footer" style="margin-top:6px">
+              Optional — never required to play. Never sold to third parties.<br/>
+              <span style="font-weight:600;color:#64748b">Opt out or request deletion anytime: merajalaminfoseek@gmail.com</span>
+            </div>
           </div>
         </div>
       `;
@@ -851,6 +916,13 @@ export class AppUI {
             </div>
             <div class="row-item">
               <div class="row-info">
+                <strong>VIP WhatsApp &amp; Email Club</strong>
+                <span>${this.save.vipJoined ? `Joined (${this.save.vipPendingSync ? 'Pending Webhook Sync' : 'Synced'})` : 'Not joined (Optional opt-in)'} • Webhook: ${getLeadWebhookUrl() ? 'Configured' : 'Not set yet'}</span>
+              </div>
+              <button class="small-btn" id="btn-open-vip-qa">Open Form</button>
+            </div>
+            <div class="row-item">
+              <div class="row-info">
                 <strong>Upgrades: ${stats.upgradesBought} • Endless Best: ${this.save.bestEndlessMeters}m</strong>
                 <span>${crashEntries.length > 0 ? crashEntries.map(([r, c]) => `${r}: ${c}`).join(' • ') : 'No crashes logged yet'}</span>
               </div>
@@ -858,7 +930,7 @@ export class AppUI {
             </div>
             <div class="brand-footer" style="margin-top:8px">
               <strong>FrostFlip by MTS</strong> • by Meraj Tech Service<br/>
-              <span style="font-weight:600;color:#64748b">Privacy: Game saves &amp; optional reminders stay strictly on device.</span>
+              <span style="font-weight:600;color:#64748b">Privacy: Game saves stay on device; VIP WhatsApp/Email contact is strictly optional opt-in.</span>
             </div>
           </div>
         </div>
@@ -1121,9 +1193,68 @@ export class AppUI {
     this.root.querySelector('#close-modal')?.addEventListener('click', () => {
       this.modal = 'none';
       this.referralStatusMsg = '';
+      this.vipStatusMsg = '';
       this.previewedSledId = null;
       this.previewedSkinId = null;
       this.engine.setGarageShowcase(false);
+      this.render();
+    });
+
+    const openVip = () => {
+      this.modal = 'vip';
+      this.vipStatusMsg = '';
+      this.vipDraftEmail = this.save.vipEmail ?? '';
+      this.vipDraftPhone = this.save.vipPhone ?? '';
+      this.vipDraftConsent = Boolean(this.save.vipJoined);
+      this.render();
+    };
+    this.root.querySelector('#btn-open-vip')?.addEventListener('click', openVip);
+    this.root.querySelector('#btn-open-vip-qa')?.addEventListener('click', openVip);
+
+    const vipEmailInput = this.root.querySelector<HTMLInputElement>('#input-vip-email');
+    const vipPhoneInput = this.root.querySelector<HTMLInputElement>('#input-vip-phone');
+    const vipConsentInput = this.root.querySelector<HTMLInputElement>('#input-vip-consent');
+    vipEmailInput?.addEventListener('keydown', (e) => e.stopPropagation());
+    vipPhoneInput?.addEventListener('keydown', (e) => e.stopPropagation());
+    vipEmailInput?.addEventListener('input', () => {
+      this.vipDraftEmail = vipEmailInput.value;
+    });
+    vipPhoneInput?.addEventListener('input', () => {
+      this.vipDraftPhone = vipPhoneInput.value;
+    });
+    vipConsentInput?.addEventListener('change', () => {
+      this.vipDraftConsent = vipConsentInput.checked;
+    });
+
+    this.root.querySelector('#btn-submit-vip')?.addEventListener('click', async () => {
+      if (this.vipSubmitting) return;
+      const emailVal = vipEmailInput?.value ?? this.vipDraftEmail;
+      const phoneVal = vipPhoneInput?.value ?? this.vipDraftPhone;
+      const consentedVal = Boolean(vipConsentInput?.checked);
+      this.vipDraftEmail = emailVal;
+      this.vipDraftPhone = phoneVal;
+      this.vipDraftConsent = consentedVal;
+      this.vipSubmitting = true;
+      this.vipStatusMsg = '';
+      this.render();
+
+      const res = await submitVipLead(this.save, {
+        email: emailVal,
+        phone: phoneVal,
+        consented: consentedVal,
+      });
+
+      this.vipSubmitting = false;
+      this.vipStatusOk = res.ok;
+      this.vipStatusMsg = res.message;
+      if (res.ok) {
+        this.vipDraftEmail = this.save.vipEmail ?? emailVal;
+        this.vipDraftPhone = this.save.vipPhone ?? phoneVal;
+        persistSave(this.save);
+        this.engine.updateSave(this.save);
+        if (res.coinsAwarded > 0) sound.playWin();
+        else sound.playCoin(1);
+      }
       this.render();
     });
 

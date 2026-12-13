@@ -25,6 +25,8 @@ jobs:
           java-version: '21'
 
       - name: Install dependencies, test & sync Capacitor
+        env:
+          VITE_LEAD_WEBHOOK_URL: ${{ secrets.VITE_LEAD_WEBHOOK_URL }}
         run: |
           npm ci
           npm run typecheck

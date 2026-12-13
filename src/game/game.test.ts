@@ -2,6 +2,12 @@ import { describe, expect, it } from 'vitest';
 import { sound } from './audio';
 import { LEVELS, TRACK_HALF_WIDTH, WEATHER_PROFILES, getUpgradeCost } from './config';
 import { sampleGhostPosition } from './ghost';
+import {
+  VIP_REWARD_COINS,
+  VIP_REWARD_GEMS,
+  submitVipLead,
+  validateVipLead,
+} from './leads';
 import { monetization } from './monetization';
 import { buildReminderPayloads } from './notifications';
 import {
@@ -274,5 +280,45 @@ describe('progression & economy', () => {
       sound.suspendIfRunning();
       sound.setMuted(false);
     }).not.toThrow();
+  });
+
+  it('validates VIP email, WhatsApp phone, consent, and grants VIP reward strictly once', async () => {
+    expect(validateVipLead('bad-email', '+919876543210', true).ok).toBe(false);
+    expect(validateVipLead('player@example.com', '12345', true).ok).toBe(false);
+    expect(validateVipLead('player@example.com', '+91 98765 43210', false).ok).toBe(false);
+
+    const okCheck = validateVipLead('Player@Example.com', '+91 98765-43210', true);
+    expect(okCheck).toEqual({
+      ok: true,
+      email: 'player@example.com',
+      phone: '+919876543210',
+    });
+
+    const save = createDefaultSave('2026-12-13');
+    const startCoins = save.coins;
+    const startGems = save.gems;
+    const first = await submitVipLead(save, {
+      email: 'Player@Example.com',
+      phone: '+91 98765 43210',
+      consented: true,
+      endpointUrl: '',
+    });
+    expect(first.ok).toBe(true);
+    expect(first.coinsAwarded).toBe(VIP_REWARD_COINS);
+    expect(first.gemsAwarded).toBe(VIP_REWARD_GEMS);
+    expect(save.coins).toBe(startCoins + VIP_REWARD_COINS);
+    expect(save.gems).toBe(startGems + VIP_REWARD_GEMS);
+    expect(save.vipJoined).toBe(true);
+    expect(save.vipPendingSync).toBe(true);
+
+    const repeat = await submitVipLead(save, {
+      email: 'player2@example.com',
+      phone: '+919876543211',
+      consented: true,
+      endpointUrl: '',
+    });
+    expect(repeat.ok).toBe(true);
+    expect(repeat.coinsAwarded).toBe(0);
+    expect(save.coins).toBe(startCoins + VIP_REWARD_COINS);
   });
 });
