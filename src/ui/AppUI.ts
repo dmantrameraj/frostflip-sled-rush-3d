@@ -267,7 +267,6 @@ export class AppUI {
               <span class="brand-badge">${ICONS.bolt} ZERO ENERGY LIMITS</span>
               <h1 class="brand-title">FROSTFLIP<br/>SLED RUSH</h1>
               <p class="brand-sub">Slingshot • Flip Combos • Ghost Races</p>
-              <div class="brand-byline">by Meraj Tech Service</div>
             </div>
 
             <div class="panel-card">
