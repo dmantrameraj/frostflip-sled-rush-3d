@@ -23,6 +23,8 @@ import {
   buildObstacleMesh,
   buildRiderRig,
   buildSceneryAnimal,
+  cachedMat,
+  stdMat,
   type RiderRig,
   type SceneryAnimalKind,
 } from './meshes';
@@ -119,6 +121,12 @@ export class SledRushEngine {
 
   private activeEntries: ActiveMeshEntry[] = [];
   private segments: BiomeSegment[] = [];
+  private floorChunks: {
+    endZ: number;
+    group: THREE.Group;
+    animals: { mesh: THREE.Group; baseY: number; phase: number }[];
+    ripples: { mesh: THREE.Mesh; baseZ: number; minZ: number; maxZ: number }[];
+  }[] = [];
   private animatedAnimals: { mesh: THREE.Group; baseY: number; phase: number }[] = [];
   private riverRipples: { mesh: THREE.Mesh; baseZ: number; minZ: number; maxZ: number }[] = [];
   private nextGenZ = 0;
@@ -528,6 +536,7 @@ export class SledRushEngine {
       this.obstaclesGroup.remove(entry.mesh);
     }
     this.activeEntries = [];
+    this.floorChunks = [];
     this.animatedAnimals = [];
     this.riverRipples = [];
     while (this.trackFloorGroup.children.length > 0) {
@@ -568,16 +577,10 @@ export class SledRushEngine {
     group.position.set(0, centerY, centerZ);
     group.rotation.x = SLOPE_ANGLE;
 
-    const snowMat = new THREE.MeshStandardMaterial({
-      color: vis.snowColor,
-      roughness: 0.85,
-      flatShading: true,
-    });
-    const sideMat = new THREE.MeshStandardMaterial({
-      color: vis.sideColor,
-      roughness: 0.9,
-      flatShading: true,
-    });
+    const snowMat = stdMat(vis.snowColor, 0.85, 0.02);
+    const sideMat = stdMat(vis.sideColor, 0.9, 0.02);
+    const chunkAnimals: { mesh: THREE.Group; baseY: number; phase: number }[] = [];
+    const chunkRipples: { mesh: THREE.Mesh; baseZ: number; minZ: number; maxZ: number }[] = [];
 
     const floor = new THREE.Mesh(
       new THREE.BoxGeometry(TRACK_HALF_WIDTH * 2, 0.8, length),
@@ -602,12 +605,11 @@ export class SledRushEngine {
         bankRim.receiveShadow = true;
         group.add(bankRim);
 
-        const waterMat = new THREE.MeshStandardMaterial({
-          color: resolvedScenery === 'canyon_river' ? 0x06b6d4 : 0x0284c7,
-          roughness: 0.18,
-          metalness: 0.25,
-          flatShading: true,
-        });
+        const waterMat = stdMat(
+          resolvedScenery === 'canyon_river' ? 0x06b6d4 : 0x0284c7,
+          0.18,
+          0.25,
+        );
         const riverMesh = new THREE.Mesh(
           new THREE.BoxGeometry(10.5, 0.42, length),
           waterMat,
@@ -615,11 +617,15 @@ export class SledRushEngine {
         riverMesh.position.set(TRACK_HALF_WIDTH + 7.6, -0.35, 0);
         group.add(riverMesh);
 
-        const rippleMat = new THREE.MeshBasicMaterial({
-          color: 0xe0f2fe,
-          transparent: true,
-          opacity: 0.62,
-        });
+        const rippleMat = cachedMat(
+          'river_ripple',
+          () =>
+            new THREE.MeshBasicMaterial({
+              color: 0xe0f2fe,
+              transparent: true,
+              opacity: 0.62,
+            }),
+        );
         const halfLen = length * 0.5;
         for (let rz = -halfLen + 10; rz < halfLen - 10; rz += 22) {
           const ripple = new THREE.Mesh(
@@ -632,12 +638,14 @@ export class SledRushEngine {
             rz,
           );
           group.add(ripple);
-          this.riverRipples.push({
+          const rObj = {
             mesh: ripple,
             baseZ: rz,
             minZ: -halfLen + 4,
             maxZ: halfLen - 4,
-          });
+          };
+          chunkRipples.push(rObj);
+          this.riverRipples.push(rObj);
         }
 
         const farShore = new THREE.Mesh(
@@ -666,7 +674,7 @@ export class SledRushEngine {
       // Decorative lane border strips
       const rail = new THREE.Mesh(
         new THREE.BoxGeometry(0.45, 0.45, length),
-        new THREE.MeshStandardMaterial({ color: vis.accentColor, roughness: 0.6 }),
+        stdMat(vis.accentColor, 0.6, 0.05),
       );
       rail.position.set(side * (TRACK_HALF_WIDTH + 0.15), 0.2, 0);
       group.add(rail);
@@ -688,8 +696,8 @@ export class SledRushEngine {
 
         if (resolvedScenery === 'forest_animals' || resolvedScenery === 'riverside_forest') {
           if (hasRiver && side === 1) {
-            // Place riverside rocks, wooden posts, or spectator animals right on the riverbank edge
-            const rock = buildObstacleMesh('rock');
+            // Place riverside rocks or spectator animals right on the riverbank edge (shadow-free for high mobile FPS)
+            const rock = buildObstacleMesh('rock', false);
             rock.scale.setScalar(0.8 + (propIdx % 3) * 0.25);
             rock.position.set(TRACK_HALF_WIDTH + 1.65, 0.48, lz);
             rock.rotation.x = -SLOPE_ANGLE;
@@ -701,15 +709,13 @@ export class SledRushEngine {
               animal.position.set(TRACK_HALF_WIDTH + 1.45, 0.48, lz + 7);
               animal.rotation.set(-SLOPE_ANGLE, -Math.PI * 0.45, 0);
               group.add(animal);
-              this.animatedAnimals.push({
-                mesh: animal,
-                baseY: 0.48,
-                phase: propIdx * 0.9,
-              });
+              const aObj = { mesh: animal, baseY: 0.48, phase: propIdx * 0.9 };
+              chunkAnimals.push(aObj);
+              this.animatedAnimals.push(aObj);
             }
           } else {
             const pineOut = 3.2 + xJitter;
-            const pine = buildObstacleMesh('pine');
+            const pine = buildObstacleMesh('pine', false);
             const scale = 1.05 + ((propIdx + (side > 0 ? 1 : 0)) % 3) * 0.28;
             pine.scale.setScalar(scale);
             pine.position.set(side * (TRACK_HALF_WIDTH + pineOut), getBankTopY(pineOut), lz);
@@ -718,7 +724,7 @@ export class SledRushEngine {
 
             // Second background forest row for lush woodland depth
             const backOut = 7.2 + xJitter * 0.7;
-            const backPine = buildObstacleMesh('pine');
+            const backPine = buildObstacleMesh('pine', false);
             backPine.scale.setScalar(1.25 + (propIdx % 2) * 0.3);
             backPine.position.set(
               side * (TRACK_HALF_WIDTH + backOut),
@@ -737,14 +743,12 @@ export class SledRushEngine {
               animal.position.set(side * (TRACK_HALF_WIDTH + animalOut), ay, lz + 5);
               animal.rotation.set(-SLOPE_ANGLE, side > 0 ? -Math.PI * 0.45 : Math.PI * 0.45, 0);
               group.add(animal);
-              this.animatedAnimals.push({
-                mesh: animal,
-                baseY: ay,
-                phase: propIdx * 1.1 + side,
-              });
+              const aObj = { mesh: animal, baseY: ay, phase: propIdx * 1.1 + side };
+              chunkAnimals.push(aObj);
+              this.animatedAnimals.push(aObj);
             } else if (propIdx % 6 === 0 && side === -1) {
               const cabinOut = 6.4;
-              const cabin = buildObstacleMesh('cabin');
+              const cabin = buildObstacleMesh('cabin', false);
               cabin.scale.setScalar(0.85);
               cabin.position.set(-(TRACK_HALF_WIDTH + cabinOut), getBankTopY(cabinOut), lz + 4);
               cabin.rotation.x = -SLOPE_ANGLE;
@@ -761,7 +765,7 @@ export class SledRushEngine {
           group.add(tower);
 
           if (propIdx % 2 === 0) {
-            const parkTree = buildObstacleMesh('pine');
+            const parkTree = buildObstacleMesh('pine', false);
             parkTree.scale.setScalar(0.85);
             parkTree.position.set(side * (TRACK_HALF_WIDTH + 2.1), getBankTopY(2.1), lz + 10);
             parkTree.rotation.x = -SLOPE_ANGLE;
@@ -769,8 +773,8 @@ export class SledRushEngine {
           }
         } else if (resolvedScenery === 'canyon_river') {
           if (side === 1) {
-            // Canyon river shoreline boulders & desert shrubs
-            const cactus = buildObstacleMesh('cactus');
+            // Canyon river shoreline cacti
+            const cactus = buildObstacleMesh('cactus', false);
             cactus.position.set(TRACK_HALF_WIDTH + 1.45, 0.48, lz + 3);
             cactus.rotation.x = -SLOPE_ANGLE;
             group.add(cactus);
@@ -788,11 +792,9 @@ export class SledRushEngine {
               animal.position.set(-(TRACK_HALF_WIDTH + 2.2), ay, lz + 8);
               animal.rotation.set(-SLOPE_ANGLE, Math.PI * 0.45, 0);
               group.add(animal);
-              this.animatedAnimals.push({
-                mesh: animal,
-                baseY: ay,
-                phase: propIdx * 0.8,
-              });
+              const aObj = { mesh: animal, baseY: ay, phase: propIdx * 0.8 };
+              chunkAnimals.push(aObj);
+              this.animatedAnimals.push(aObj);
             }
           }
         }
@@ -800,6 +802,7 @@ export class SledRushEngine {
     }
 
     this.trackFloorGroup.add(group);
+    this.floorChunks.push({ endZ, group, animals: chunkAnimals, ripples: chunkRipples });
   }
 
   private spawnChunk(
@@ -891,6 +894,7 @@ export class SledRushEngine {
 
   public startRun(mode: GameMode, levelId = 1): void {
     this.clearWorld();
+    this.clearHeldInputs();
     this.resetTelemetry(mode, levelId);
 
     this.riderX = 0;
@@ -968,12 +972,13 @@ export class SledRushEngine {
     this.spawnChunk(startZ, endZ, biome, density, 4000 + idx * 3571 + Math.floor(Math.random() * 500));
   }
 
-  public showMenuPreview(): void {
+  public showMenuPreview(levelId = 1): void {
     this.clearWorld();
-    const firstStage = LEVELS[0];
-    this.resetTelemetry('level', firstStage.id);
-    this.applyBiomeVisuals(firstStage.biome, firstStage.weather);
-    this.addFloorSegmentVisual(-10, 140, firstStage.biome, firstStage.scenery);
+    this.clearHeldInputs();
+    const previewStage = LEVELS.find((l) => l.id === levelId) ?? LEVELS[0];
+    this.resetTelemetry('level', previewStage.id);
+    this.applyBiomeVisuals(previewStage.biome, previewStage.weather);
+    this.addFloorSegmentVisual(-10, 140, previewStage.biome, previewStage.scenery);
     this.riderX = 0;
     this.riderTargetX = 0;
     this.riderZ = -1.5;
@@ -989,14 +994,26 @@ export class SledRushEngine {
     this.setPhase('menu');
   }
 
+  private clearHeldInputs(): void {
+    this.pointerDown = false;
+    this.jumpHoldActive = false;
+    this.slingshotHolding = false;
+    this.slingshotDragStartY = null;
+    this.slingshotDragged = false;
+    this.keysDown.clear();
+  }
+
   public pauseRun(): void {
     if (this.phase === 'playing') {
+      this.clearHeldInputs();
+      sound.suspendIfRunning();
       this.setPhase('paused');
     }
   }
 
   public resumeRun(): void {
     if (this.phase === 'paused') {
+      this.clearHeldInputs();
       this.lastFrameMs = performance.now();
       this.setPhase('playing');
     }
@@ -1120,9 +1137,10 @@ export class SledRushEngine {
     if (this.disposed) return;
     const dt = Math.min(0.05, Math.max(0.001, (nowMs - this.lastFrameMs) / 1000));
     this.lastFrameMs = nowMs;
-    this.elapsedTime += dt;
-
-    this.step(dt);
+    if (this.phase !== 'paused') {
+      this.elapsedTime += dt;
+      this.step(dt);
+    }
     this.renderer.render(this.scene, this.camera);
     this.rafId = requestAnimationFrame(this.loop);
   };
@@ -1501,7 +1519,7 @@ export class SledRushEngine {
       }
     }
 
-    // Cleanup far-behind entries
+    // Cleanup far-behind entries & endless floor chunks to maintain flat memory/FPS
     const cullZ = this.riderZ - 26;
     if (this.activeEntries.length > 0 && this.activeEntries[0].item.z < cullZ) {
       this.activeEntries = this.activeEntries.filter((entry) => {
@@ -1511,6 +1529,23 @@ export class SledRushEngine {
         }
         return true;
       });
+    }
+
+    if (this.telemetry.mode === 'endless' && this.floorChunks.length > 3) {
+      const floorCullZ = this.riderZ - 90;
+      while (this.floorChunks.length > 2 && this.floorChunks[0].endZ < floorCullZ) {
+        const old = this.floorChunks.shift()!;
+        this.trackFloorGroup.remove(old.group);
+        if (old.animals.length > 0) {
+          const removeSet = new Set(old.animals);
+          this.animatedAnimals = this.animatedAnimals.filter((a) => !removeSet.has(a));
+        }
+        if (old.ripples.length > 0) {
+          const removeSet = new Set(old.ripples);
+          this.riverRipples = this.riverRipples.filter((r) => !removeSet.has(r));
+        }
+        this.segments = this.segments.filter((seg) => seg.endZ >= floorCullZ);
+      }
     }
 
     // Update telemetry
@@ -1857,7 +1892,21 @@ export class SledRushEngine {
     window.addEventListener('pointermove', this.handlePointerMove);
     window.addEventListener('pointerup', this.handlePointerUp);
     window.addEventListener('pointercancel', this.handlePointerUp);
+    document.addEventListener('visibilitychange', this.handleVisibilityChange);
+    window.addEventListener('blur', this.handleWindowBlur);
   }
+
+  private handleVisibilityChange = (): void => {
+    if (document.hidden && this.phase === 'playing') {
+      this.pauseRun();
+    }
+  };
+
+  private handleWindowBlur = (): void => {
+    if (this.phase === 'playing') {
+      this.pauseRun();
+    }
+  };
 
   private handleResize = (): void => {
     const w = this.container.clientWidth || 390;
@@ -1942,7 +1991,7 @@ export class SledRushEngine {
     } else if (this.phase === 'playing') {
       const elapsed = performance.now() - this.pointerDownAtMs;
       const movedX = Math.abs(e.clientX - this.pointerDownX);
-      if (elapsed < 185 && movedX < 10) {
+      if (elapsed < 220 && movedX < 14) {
         this.triggerJump(false);
       }
       this.releaseJumpHold();
@@ -1961,6 +2010,8 @@ export class SledRushEngine {
     window.removeEventListener('pointermove', this.handlePointerMove);
     window.removeEventListener('pointerup', this.handlePointerUp);
     window.removeEventListener('pointercancel', this.handlePointerUp);
+    document.removeEventListener('visibilitychange', this.handleVisibilityChange);
+    window.removeEventListener('blur', this.handleWindowBlur);
     this.renderer.dispose();
   }
 }

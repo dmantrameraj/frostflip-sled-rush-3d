@@ -87,15 +87,38 @@ class SoundSynth {
     this.tone(190, 48, 0.34, 'sawtooth', 0.2);
   }
 
+  public setMuted(muted: boolean): void {
+    this.muted = muted;
+    if (this.ctx) {
+      if (muted && this.ctx.state === 'running') {
+        void this.ctx.suspend();
+      } else if (!muted && this.ctx.state === 'suspended') {
+        void this.ctx.resume();
+      }
+    }
+  }
+
+  public suspendIfRunning(): void {
+    if (this.ctx && this.ctx.state === 'running') {
+      void this.ctx.suspend();
+    }
+  }
+
   public playThunder(): void {
     this.tone(140, 38, 0.55, 'sawtooth', 0.14);
-    setTimeout(() => this.tone(95, 32, 0.45, 'triangle', 0.11), 90);
+    setTimeout(() => {
+      if (!this.muted) this.tone(95, 32, 0.45, 'triangle', 0.11);
+    }, 90);
   }
 
   public playWin(): void {
     this.tone(523.25, 523.25, 0.14, 'triangle', 0.15);
-    setTimeout(() => this.tone(659.25, 659.25, 0.14, 'triangle', 0.15), 110);
-    setTimeout(() => this.tone(783.99, 1046.5, 0.32, 'triangle', 0.18), 220);
+    setTimeout(() => {
+      if (!this.muted) this.tone(659.25, 659.25, 0.14, 'triangle', 0.15);
+    }, 110);
+    setTimeout(() => {
+      if (!this.muted) this.tone(783.99, 1046.5, 0.32, 'triangle', 0.18);
+    }, 220);
   }
 }
 

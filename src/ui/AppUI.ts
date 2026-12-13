@@ -88,7 +88,7 @@ export class AppUI {
     this.save = save;
     this.selectedLevel = Math.min(LEVELS.length, save.unlockedLevels);
     this.telemetry = engine.getTelemetry();
-    sound.muted = save.muted;
+    sound.setMuted(save.muted);
     void notifications.syncSchedules(this.save);
     this.render();
   }
@@ -151,7 +151,11 @@ export class AppUI {
 
   private updateLiveHud(): void {
     const distEl = this.root.querySelector<HTMLElement>('#hud-dist');
-    const subEl = this.root.querySelector<HTMLElement>('#hud-sub');
+    const coinsEl = this.root.querySelector<HTMLElement>('#hud-coins');
+    const speedEl = this.root.querySelector<HTMLElement>('#hud-speed');
+    const rpmEl = this.root.querySelector<HTMLElement>('#hud-rpm');
+    const comboEl = this.root.querySelector<HTMLElement>('#hud-combo');
+    const avEl = this.root.querySelector<HTMLElement>('#hud-av');
     const fillEl = this.root.querySelector<HTMLElement>('#progress-fill');
     const pctTag = this.root.querySelector<HTMLElement>('#progress-pct');
     const boostBtn = this.root.querySelector<HTMLButtonElement>('#boost-btn');
@@ -163,20 +167,33 @@ export class AppUI {
     if (distEl) {
       distEl.textContent = `${this.telemetry.distanceMeters}m`;
     }
-    if (subEl) {
-      const airOrSpeedText =
+    if (coinsEl) {
+      coinsEl.textContent = String(this.telemetry.coinsCollected);
+    }
+    if (speedEl) {
+      speedEl.textContent =
         this.telemetry.currentAirTime > 0.1
           ? `AIR ${this.telemetry.currentAirTime.toFixed(1)}s`
           : `${this.telemetry.speedKmh} KM/H`;
-      const comboBadge =
-        this.telemetry.comboMultiplier > 1
-          ? `<span class="combo-chip">${this.telemetry.comboMultiplier}X</span>`
-          : '';
-      const avText =
-        this.telemetry.mode === 'endless'
-          ? `<span>AV ${this.telemetry.avalancheGapMeters}m</span>`
-          : '';
-      subEl.innerHTML = `${ICONS.coin}<span>${this.telemetry.coinsCollected}</span><span>•</span><span>${airOrSpeedText}</span><span>•</span><span>${this.telemetry.rpm} RPM</span>${comboBadge}${avText}`;
+    }
+    if (rpmEl) {
+      rpmEl.textContent = `${this.telemetry.rpm} RPM`;
+    }
+    if (comboEl) {
+      if (this.telemetry.comboMultiplier > 1) {
+        comboEl.style.display = 'inline-block';
+        comboEl.textContent = `${this.telemetry.comboMultiplier}X`;
+      } else {
+        comboEl.style.display = 'none';
+      }
+    }
+    if (avEl) {
+      if (this.telemetry.mode === 'endless') {
+        avEl.style.display = 'inline';
+        avEl.textContent = `AV ${this.telemetry.avalancheGapMeters}m`;
+      } else {
+        avEl.style.display = 'none';
+      }
     }
     if (fillEl && pctTag) {
       fillEl.style.height = `${this.telemetry.progressPct}%`;
@@ -378,7 +395,9 @@ export class AppUI {
       <div class="hud-center">
         <div class="hud-side-telemetry">
           <div class="dist-readout" id="hud-dist">${this.telemetry.distanceMeters}m</div>
-          <div class="hud-meta-strip" id="hud-sub">${ICONS.coin}<span>${this.telemetry.coinsCollected}</span><span>•</span><span>${this.telemetry.speedKmh} KM/H</span><span>•</span><span>${this.telemetry.rpm} RPM</span></div>
+          <div class="hud-meta-strip" id="hud-sub">
+            ${ICONS.coin}<span id="hud-coins">${this.telemetry.coinsCollected}</span><span>•</span><span id="hud-speed">${this.telemetry.speedKmh} KM/H</span><span>•</span><span id="hud-rpm">${this.telemetry.rpm} RPM</span><span class="combo-chip" id="hud-combo" style="display:${this.telemetry.comboMultiplier > 1 ? 'inline-block' : 'none'}">${this.telemetry.comboMultiplier}X</span><span id="hud-av" style="display:${this.telemetry.mode === 'endless' ? 'inline' : 'none'}">AV ${this.telemetry.avalancheGapMeters}m</span>
+          </div>
         </div>
 
         ${
@@ -536,7 +555,7 @@ export class AppUI {
           <div class="modal-card" style="text-align:center">
             <h2 class="modal-title" style="justify-content:center">Rewarded Ad Preview</h2>
             <p style="font-size:12px;color:#475569;font-weight:600">AdMob / AppLovin MAX verified reward callback slot.</p>
-            <div style="font-size:28px;font-weight:950;color:#0284c7;margin:10px 0">${this.adCountdownText}</div>
+            <div id="ad-countdown-val" style="font-size:28px;font-weight:950;color:#0284c7;margin:10px 0">${this.adCountdownText}</div>
           </div>
         </div>
       `;
@@ -898,7 +917,7 @@ export class AppUI {
   private bindEvents(): void {
     this.root.querySelector('#btn-mute')?.addEventListener('click', () => {
       this.save.muted = !this.save.muted;
-      sound.muted = this.save.muted;
+      sound.setMuted(this.save.muted);
       persistSave(this.save);
       this.render();
     });
@@ -970,7 +989,7 @@ export class AppUI {
     });
 
     this.root.querySelector('#btn-home-paused')?.addEventListener('click', () => {
-      this.engine.showMenuPreview();
+      this.engine.showMenuPreview(this.selectedLevel);
     });
 
     this.root.querySelector('#btn-qa-coins')?.addEventListener('click', () => {
@@ -1013,7 +1032,7 @@ export class AppUI {
     });
 
     this.root.querySelector('#btn-home')?.addEventListener('click', () => {
-      this.engine.showMenuPreview();
+      this.engine.showMenuPreview(this.selectedLevel);
     });
 
     this.root.querySelector('#boost-btn')?.addEventListener('click', () => {
@@ -1271,6 +1290,7 @@ export class AppUI {
 
     // Shop actions
     this.root.querySelector('#btn-buy-noads')?.addEventListener('click', () => {
+      if (this.save.noAds) return;
       monetization.grantRemoveAds(this.save);
       sound.playWin();
       persistSave(this.save);
@@ -1288,12 +1308,13 @@ export class AppUI {
     });
 
     this.root.querySelector('#btn-free-coins')?.addEventListener('click', async () => {
+      if (this.modal === 'ad_preview') return;
       this.modal = 'ad_preview';
       this.adCountdownText = '2s';
       this.render();
       await monetization.showRewardedAd('daily_bonus', (s) => {
         this.adCountdownText = `${s}s`;
-        const el = this.root.querySelector('.modal-card div');
+        const el = this.root.querySelector('#ad-countdown-val');
         if (el) el.textContent = this.adCountdownText;
       });
       analytics.trackRewardedAd();
@@ -1306,12 +1327,13 @@ export class AppUI {
 
     // Crash / Post-run actions
     this.root.querySelector('#btn-revive-ad')?.addEventListener('click', async () => {
+      if (this.modal === 'ad_preview') return;
       this.modal = 'ad_preview';
       this.adCountdownText = '2s';
       this.render();
       await monetization.showRewardedAd('free_revive', (s) => {
         this.adCountdownText = `${s}s`;
-        const el = this.root.querySelector('.modal-card div');
+        const el = this.root.querySelector('#ad-countdown-val');
         if (el) el.textContent = this.adCountdownText;
       });
       analytics.trackRewardedAd();
@@ -1325,14 +1347,14 @@ export class AppUI {
     });
 
     this.root.querySelector('#btn-double-coins')?.addEventListener('click', async () => {
-      if (!this.lastRunSummary || this.lastRunSummary.doubled) return;
+      if (this.modal === 'ad_preview' || !this.lastRunSummary || this.lastRunSummary.doubled) return;
       const bonus = this.lastRunSummary.earnedCoins;
       this.modal = 'ad_preview';
       this.adCountdownText = '2s';
       this.render();
       await monetization.showRewardedAd('double_coins', (s) => {
         this.adCountdownText = `${s}s`;
-        const el = this.root.querySelector('.modal-card div');
+        const el = this.root.querySelector('#ad-countdown-val');
         if (el) el.textContent = this.adCountdownText;
       });
       analytics.trackRewardedAd();
@@ -1357,7 +1379,7 @@ export class AppUI {
 
     this.root.querySelector('#btn-back-menu')?.addEventListener('click', () => {
       this.lastRunSummary = null;
-      this.engine.showMenuPreview();
+      this.engine.showMenuPreview(this.selectedLevel);
     });
   }
 }

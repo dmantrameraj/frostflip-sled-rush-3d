@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest';
+import { sound } from './audio';
 import { LEVELS, TRACK_HALF_WIDTH, WEATHER_PROFILES, getUpgradeCost } from './config';
 import { sampleGhostPosition } from './ghost';
 import { monetization } from './monetization';
@@ -261,5 +262,17 @@ describe('progression & economy', () => {
     expect(sceneries.has('riverside_forest')).toBe(true);
     expect(sceneries.has('city_skyline')).toBe(true);
     expect(sceneries.has('canyon_river')).toBe(true);
+  });
+
+  it('keeps slingshot sweet-spot bounded and handles audio mute/suspend safely without DOM', () => {
+    expect(getSlingshotSweetSpotMin(1)).toBeGreaterThanOrEqual(40);
+    expect(getSlingshotSweetSpotMin(5)).toBeLessThan(getSlingshotSweetSpotMin(1));
+    expect(() => {
+      sound.setMuted(true);
+      sound.playThunder();
+      sound.playWin();
+      sound.suspendIfRunning();
+      sound.setMuted(false);
+    }).not.toThrow();
   });
 });

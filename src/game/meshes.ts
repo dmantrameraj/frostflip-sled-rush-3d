@@ -2,8 +2,9 @@ import * as THREE from 'three';
 import type { ObstacleKind, SkinDef, SledDef } from '../types/game';
 
 const sharedMatCache = new Map<string, THREE.Material>();
+const sharedGeoCache = new Map<string, THREE.BufferGeometry>();
 
-function getMat(key: string, factory: () => THREE.Material): THREE.Material {
+export function cachedMat(key: string, factory: () => THREE.Material): THREE.Material {
   const existing = sharedMatCache.get(key);
   if (existing) return existing;
   const created = factory();
@@ -11,9 +12,17 @@ function getMat(key: string, factory: () => THREE.Material): THREE.Material {
   return created;
 }
 
-function stdMat(color: number, roughness = 0.65, metalness = 0.05): THREE.MeshStandardMaterial {
+export function cachedGeo<T extends THREE.BufferGeometry>(key: string, factory: () => T): T {
+  const existing = sharedGeoCache.get(key);
+  if (existing) return existing as T;
+  const created = factory();
+  sharedGeoCache.set(key, created);
+  return created;
+}
+
+export function stdMat(color: number, roughness = 0.65, metalness = 0.05): THREE.MeshStandardMaterial {
   const key = `std_${color}_${roughness}_${metalness}`;
-  return getMat(
+  return cachedMat(
     key,
     () =>
       new THREE.MeshStandardMaterial({
@@ -333,36 +342,36 @@ export function buildRiderRig(sled: SledDef, skin: SkinDef): RiderRig {
   return { root, flipPivot, propeller, flames };
 }
 
-export function buildObstacleMesh(kind: ObstacleKind): THREE.Group {
+export function buildObstacleMesh(kind: ObstacleKind, castShadow = true): THREE.Group {
   const g = new THREE.Group();
 
   switch (kind) {
     case 'pine': {
       const trunk = new THREE.Mesh(
-        new THREE.CylinderGeometry(0.22, 0.28, 1.0, 6),
+        cachedGeo('pine_trunk', () => new THREE.CylinderGeometry(0.22, 0.28, 1.0, 6)),
         stdMat(0x78350f, 0.8),
       );
       trunk.position.y = 0.5;
       g.add(trunk);
 
       const foliage1 = new THREE.Mesh(
-        new THREE.ConeGeometry(1.15, 2.0, 7),
+        cachedGeo('pine_f1', () => new THREE.ConeGeometry(1.15, 2.0, 7)),
         stdMat(0x15803d, 0.75),
       );
       foliage1.position.y = 1.75;
-      foliage1.castShadow = true;
+      foliage1.castShadow = castShadow;
       g.add(foliage1);
 
       const foliage2 = new THREE.Mesh(
-        new THREE.ConeGeometry(0.85, 1.7, 7),
+        cachedGeo('pine_f2', () => new THREE.ConeGeometry(0.85, 1.7, 7)),
         stdMat(0x16a34a, 0.75),
       );
       foliage2.position.y = 2.85;
-      foliage2.castShadow = true;
+      foliage2.castShadow = castShadow;
       g.add(foliage2);
 
       const snowCap = new THREE.Mesh(
-        new THREE.ConeGeometry(0.55, 0.9, 7),
+        cachedGeo('pine_cap', () => new THREE.ConeGeometry(0.55, 0.9, 7)),
         stdMat(0xf8fafc, 0.9),
       );
       snowCap.position.y = 3.55;
@@ -372,16 +381,16 @@ export function buildObstacleMesh(kind: ObstacleKind): THREE.Group {
 
     case 'rock': {
       const rock = new THREE.Mesh(
-        new THREE.DodecahedronGeometry(1.05, 0),
+        cachedGeo('rock_base', () => new THREE.DodecahedronGeometry(1.05, 0)),
         stdMat(0x64748b, 0.85),
       );
       rock.scale.set(1.1, 0.78, 1.0);
       rock.position.y = 0.65;
-      rock.castShadow = true;
+      rock.castShadow = castShadow;
       g.add(rock);
 
       const snowTop = new THREE.Mesh(
-        new THREE.DodecahedronGeometry(0.75, 0),
+        cachedGeo('rock_top', () => new THREE.DodecahedronGeometry(0.75, 0)),
         stdMat(0xf1f5f9, 0.9),
       );
       snowTop.scale.set(1.0, 0.35, 0.9);
@@ -551,7 +560,7 @@ export function buildObstacleMesh(kind: ObstacleKind): THREE.Group {
 
     case 'coin': {
       const coin = new THREE.Mesh(
-        new THREE.CylinderGeometry(0.45, 0.45, 0.14, 12),
+        cachedGeo('coin_disc', () => new THREE.CylinderGeometry(0.45, 0.45, 0.14, 12)),
         stdMat(0xfacc15, 0.2, 0.65),
       );
       coin.rotation.x = Math.PI / 2;
@@ -699,25 +708,19 @@ export function buildSceneryAnimal(kind: SceneryAnimalKind): THREE.Group {
 /** Build a stylized skyscraper tower for city skyline banks. */
 export function buildCityTower(height: number, bodyColor: number): THREE.Group {
   const g = new THREE.Group();
-  const tower = new THREE.Mesh(
-    new THREE.BoxGeometry(3.4, height, 3.4),
-    stdMat(bodyColor, 0.65),
-  );
+  const unitBox = cachedGeo('unit_box', () => new THREE.BoxGeometry(1, 1, 1));
+  const tower = new THREE.Mesh(unitBox, stdMat(bodyColor, 0.65));
+  tower.scale.set(3.4, height, 3.4);
   tower.position.y = height * 0.5;
-  tower.castShadow = true;
-  const snowRoof = new THREE.Mesh(
-    new THREE.BoxGeometry(3.6, 0.38, 3.6),
-    stdMat(0xf8fafc, 0.8),
-  );
+  const snowRoof = new THREE.Mesh(unitBox, stdMat(0xf8fafc, 0.8));
+  snowRoof.scale.set(3.6, 0.38, 3.6);
   snowRoof.position.y = height + 0.19;
   g.add(tower, snowRoof);
 
   const floors = Math.max(2, Math.floor(height / 2.2));
   for (let f = 1; f < floors; f++) {
-    const win = new THREE.Mesh(
-      new THREE.BoxGeometry(3.48, 0.36, 2.2),
-      stdMat(f % 2 === 0 ? 0xfef08a : 0x38bdf8, 0.25),
-    );
+    const win = new THREE.Mesh(unitBox, stdMat(f % 2 === 0 ? 0xfef08a : 0x38bdf8, 0.25));
+    win.scale.set(3.48, 0.36, 2.2);
     win.position.y = f * 2.0;
     g.add(win);
   }
@@ -727,20 +730,16 @@ export function buildCityTower(height: number, bodyColor: number): THREE.Group {
 /** Build layered sandstone cliffs/mesas for canyon riversides. */
 export function buildCanyonMesa(height: number): THREE.Group {
   const g = new THREE.Group();
-  const base = new THREE.Mesh(
-    new THREE.CylinderGeometry(2.0, 3.1, height, 6),
-    stdMat(0xc2410c, 0.85),
-  );
+  const baseGeo = cachedGeo('mesa_base', () => new THREE.CylinderGeometry(2.0, 3.1, 1, 6));
+  const capGeo = cachedGeo('mesa_cap', () => new THREE.CylinderGeometry(1.75, 2.05, 1, 6));
+  const snowGeo = cachedGeo('mesa_snow', () => new THREE.CylinderGeometry(1.5, 1.75, 0.35, 6));
+  const base = new THREE.Mesh(baseGeo, stdMat(0xc2410c, 0.85));
+  base.scale.set(1, height, 1);
   base.position.y = height * 0.5;
-  const cap = new THREE.Mesh(
-    new THREE.CylinderGeometry(1.75, 2.05, height * 0.28, 6),
-    stdMat(0xea580c, 0.8),
-  );
+  const cap = new THREE.Mesh(capGeo, stdMat(0xea580c, 0.8));
+  cap.scale.set(1, height * 0.28, 1);
   cap.position.y = height + height * 0.14;
-  const snowCap = new THREE.Mesh(
-    new THREE.CylinderGeometry(1.5, 1.75, 0.35, 6),
-    stdMat(0xfefce8, 0.85),
-  );
+  const snowCap = new THREE.Mesh(snowGeo, stdMat(0xfefce8, 0.85));
   snowCap.position.y = height + height * 0.28 + 0.15;
   g.add(base, cap, snowCap);
   return g;
