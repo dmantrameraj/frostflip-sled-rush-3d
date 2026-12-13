@@ -267,6 +267,7 @@ export class AppUI {
               <span class="brand-badge">${ICONS.bolt} ZERO ENERGY LIMITS</span>
               <h1 class="brand-title">FROSTFLIP<br/>SLED RUSH</h1>
               <p class="brand-sub">Slingshot • Flip Combos • Ghost Races</p>
+              <div class="brand-byline">by Meraj Tech Service</div>
             </div>
 
             <div class="panel-card">
@@ -359,6 +360,7 @@ export class AppUI {
                 </button>
                 <button class="dock-btn" id="open-shop">${ICONS.store} Store</button>
               </div>
+              <div class="brand-footer">FrostFlip by MTS • by Meraj Tech Service</div>
             </div>
             `
             : '<div></div>'
@@ -836,6 +838,10 @@ export class AppUI {
               </div>
               <button class="small-btn" id="btn-reset-stats">Reset All</button>
             </div>
+            <div class="brand-footer" style="margin-top:8px">
+              <strong>FrostFlip by MTS</strong> • by Meraj Tech Service<br/>
+              <span style="font-weight:600;color:#64748b">Privacy: Game saves &amp; optional reminders stay strictly on device.</span>
+            </div>
           </div>
         </div>
       `;
@@ -855,6 +861,7 @@ export class AppUI {
           <button class="primary-cta" id="btn-resume">${ICONS.play} RESUME</button>
           <button class="secondary-cta" id="btn-restart-paused">Restart Run</button>
           <button class="secondary-cta" id="btn-home-paused">Back to Menu</button>
+          <div class="brand-footer" style="margin-top:10px">FrostFlip by MTS • by Meraj Tech Service</div>
         </div>
       </div>
     `;

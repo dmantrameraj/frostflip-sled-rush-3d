@@ -1,6 +1,6 @@
 const config = {
   appId: 'com.frostflip.sledrush',
-  appName: 'FrostFlip: Sled Rush',
+  appName: 'FrostFlip by MTS',
   webDir: 'dist',
   server: {
     androidScheme: 'https',

@@ -53,8 +53,8 @@ export function buildInviteMessage(referralCode: string): {
 } {
   const url = `https://play.google.com/store/apps/details?id=com.frostflip.sledrush&referrer=${encodeURIComponent(referralCode)}`;
   return {
-    title: 'FrostFlip: Sled Rush 3D',
-    text: `Surf FrostFlip: Sled Rush 3D with me! Enter my invite code ${referralCode} to start with +250 Coins & +5 Gems!`,
+    title: 'FrostFlip by MTS',
+    text: `Surf FrostFlip by MTS with me! Enter my invite code ${referralCode} to start with +250 Coins & +5 Gems!`,
     url,
   };
 }
